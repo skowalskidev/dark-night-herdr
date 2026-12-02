@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # What the preview terminal shows: the 16 colours, then a short session that uses them.
+# It draws nothing until a key arrives (screenshot.sh sends one once the pane's size has settled), then
+# draws again on every resize.
 e=$'\e'; r="$e[0m"
-sleep "${DEMO_DELAY:-2}"   # let the window attach first: output printed before it attaches is not drawn
+draw() {
+printf '%s[H%s[2J%s[3J' "$e" "$e" "$e"
 printf '\n  '; for i in 0 1 2 3 4 5 6 7; do printf '%s[4%dm      %s' "$e" "$i" "$r"; done
 printf '\n  '; for i in 0 1 2 3 4 5 6 7; do printf '%s[10%dm      %s' "$e" "$i" "$r"; done
 printf '\n\n'
@@ -20,4 +23,9 @@ printf '  %s[35mreturn%s sky.stars.filter(s => s.magnitude < limit).map(s => s.n
 printf '%s[34m❯%s npm test\n' "$e" "$r"
 printf ' %s[32m✓%s 24 passed  %s[31m✗%s 0 failed  %s[33m!%s 1 skipped\n\n' "$e" "$r" "$e" "$r" "$e" "$r"
 printf '%s[34m❯%s ' "$e" "$r"
-exec sleep 600
+}
+stty -echo
+read -r _
+trap draw WINCH
+draw
+while :; do sleep 600 & wait $!; done
