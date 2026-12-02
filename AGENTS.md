@@ -1,74 +1,59 @@
 # Install Dark Night for Herdr (instructions for coding agents)
 
-You are installing the Dark Night theme into the person's [Herdr](https://herdr.dev) app. Every step is
-safe to run twice. Back up before you overwrite, never delete a file you did not create, and tell the
-person what you changed.
+You are installing the Dark Night look into the person's [Herdr](https://herdr.dev) app: the theme, the
+`simon` layout and its font, three mods (role marks and a Team section in the sidebar, remote tags, quiet
+workers) and the sounds setting. Every step is safe to run twice: `scripts/install.sh` leaves a file that
+is already right alone and saves one that differs as `<file>.bak.<time>` before replacing it. Tell the
+person what changed.
 
-## 1. Find Herdr's folder
+## 1. Check Herdr
 
 ```sh
 HERDR_HOME="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
-ls "$HERDR_HOME/settings.json"
+ls "$HERDR_HOME/settings.json" && herdr-app status >/dev/null && echo running
 ```
 
-Expect the file to exist. If the folder is missing, Herdr is not installed or has never been opened:
-tell the person to install it from https://herdr.dev, open it once, then run these steps again. Stop here.
+Expect the path, then `running`. No folder: tell the person to install Herdr from https://herdr.dev and
+open it once, then stop. Not running: ask them to open Herdr (the mods are cloned through it).
 
-## 2. Copy the theme in
+## 2. Get the repo
 
 ```sh
-mkdir -p "$HERDR_HOME/themes"
-tmp="$(mktemp)"
-curl -fsSL https://raw.githubusercontent.com/skowalskidev/dark-night-herdr/main/themes/dark-night.json -o "$tmp"
-python3 -c 'import json,sys; t=json.load(open(sys.argv[1])); assert len(t["ansi"]) == 16' "$tmp"
-dst="$HERDR_HOME/themes/dark-night.json"
-if [ -f "$dst" ] && ! cmp -s "$tmp" "$dst"; then cp "$dst" "$dst.bak.$(date +%Y%m%d%H%M%S)"; fi
-cp "$tmp" "$dst" && chmod 644 "$dst" && rm "$tmp"
+git clone https://github.com/skowalskidev/dark-night-herdr.git ~/dev/dark-night-herdr 2>/dev/null \
+  || git -C ~/dev/dark-night-herdr pull --ff-only
 ```
 
-Expect no output. Herdr picks up new files in `themes/` by itself; no restart.
+Ask first if the person keeps repos somewhere other than `~/dev`.
 
-## 3. Set the font (ask first)
-
-Dark Night was made with JetBrains Mono 13, weight 500, line height 1.2 (the font ships with Herdr).
-Ask the person whether to use it. If yes, merge these keys into `settings.json`, keeping every other key:
+## 3. Install
 
 ```sh
-cp "$HERDR_HOME/settings.json" "$HERDR_HOME/settings.json.bak.$(date +%Y%m%d%H%M%S)"
-python3 - "$HERDR_HOME/settings.json" <<'PY'
-import json, sys
-path = sys.argv[1]
-s = json.load(open(path))
-s.update({"font": "JetBrains Mono", "font_size": 13, "font_weight": 500,
-          "font_ligatures": False, "terminal_line_height": 1.2})
-open(path, "w").write(json.dumps(s, indent=2) + "\n")
-PY
+bash ~/dev/dark-night-herdr/scripts/install.sh
 ```
 
-## 4. Turn it on
+Expect a line per file it installed and `dark-night: done`. It also switches Herdr to the `simon`
+layout with the `dark-night` theme.
 
-If Herdr is open and `herdr-app` is on PATH:
+## 4. Name the role spaces
 
-```sh
-herdr-app do app.theme '{"name":"dark-night"}'
-```
-
-Expect `"ok": true`. This sets the dark-mode theme of the layout on screen. Otherwise tell the person:
-Herdr, Settings, theme, **dark-night**.
+The sidebar marks two spaces and keeps them in a **Team** section at the top: the one named
+`Orchestrator` (crown) and the one named `Reviewer` (eye). Only those two sound when they finish or need
+the person; other agents stay quiet. Ask the person which of their spaces play those roles, then edit
+`$HERDR_HOME/agent-roles.json` so each `space` matches the space name exactly. Herdr picks the change up
+live.
 
 ## 5. Verify
 
 ```sh
-python3 -c 'import json,sys; t=json.load(open(sys.argv[1])); print(t["background"], len(t["ansi"]))' "$HERDR_HOME/themes/dark-night.json"
-herdr-app status
+bash ~/dev/dark-night-herdr/scripts/install.sh --check; echo "exit $?"
+herdr-app status | grep '"errors"'
 ```
 
-Expect `#000000 16`, then a status with `"errors": []` (skip `herdr-app status` when Herdr is not
-running). Report to the person: the theme file path, any `.bak` files you made, and whether the theme is
-on or waits for them to pick it.
+Expect `exit 0` and `"errors": []`. Report the files installed, any `.bak` files made and the role spaces.
 
 ## Uninstall
 
-1. Pick another theme in Herdr's Settings (or `herdr-app do app.theme '{"name":"graphite"}'`).
-2. `rm "$HERDR_HOME/themes/dark-night.json"`
-3. To undo the font, copy the newest `settings.json.bak.*` back over `settings.json`.
+1. In Herdr's Settings, pick another layout and theme.
+2. Remove `mods/simon-spaces`, `mods/simon-agents`, `mods/simon-toast`, `layouts/simon.json`,
+   `themes/dark-night.json`, `sounds/` and `agent-roles.json` from `$HERDR_HOME`.
+3. Copy the newest `settings.json.bak.*` back over `settings.json` (it restores Herdr's own alert sounds).
