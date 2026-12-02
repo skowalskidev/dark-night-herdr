@@ -1,4 +1,4 @@
-# Dark Night (simon layout)
+# Dark Night
 
 Herdr's main window on pure black: spaces and agents in a dark sidebar on the left, the active tab's panes
 in rounded frames on the right, JetBrains Mono 13 throughout. Two spaces have a role. The space named
@@ -7,7 +7,7 @@ in rounded frames on the right, JetBrains Mono 13 throughout. Two spaces have a 
 they finish or need you; every other agent stays listed but quiet. Anything on another machine carries a
 blue cloud and the machine's name.
 
-![Dark Night (simon layout)](preview.png)
+![Dark Night](preview.png)
 
 ## What you see
 
