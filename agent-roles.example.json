@@ -1,0 +1,6 @@
+{
+  "roles": [
+    { "role": "orchestrator", "space": "Orchestrator" },
+    { "role": "reviewer", "space": "Reviewer" }
+  ]
+}
