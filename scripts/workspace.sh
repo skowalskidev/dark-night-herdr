@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# workspace.sh: retake assets/workspace.png, the whole Dark Night look on a staged workspace with neutral
-# names. A throwaway Herdr window with its own folder and its own hc session (none of your spaces exist in
+# workspace.sh: retake preview.png (the layout's screenshot, shown on herdr.dev/layouts), the whole Dark Night
+# look on a staged workspace with neutral names. A throwaway Herdr window with its own folder and its own hc session (none of your spaces exist in
 # it) gets the look from this repo through scripts/install.sh, so each run is also a fresh-install test.
 # A stand-in home holds a neutral repo with worktrees, so spaces sit under their checkout with branch names
 # and pane headers read ~/dev/night-owl. Stand-in agents (scripts/demo-agent.sh, run as `claude` so they get
@@ -14,7 +14,7 @@
 # Usage: scripts/workspace.sh
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-out="$root/assets/workspace.png"
+out="$root/preview.png"
 agent="$root/scripts/demo-agent.sh"
 home="$(mktemp -d /tmp/dnw.XXXX)"   # short: the window's socket path must fit SUN_LEN
 real_home="$HOME"
