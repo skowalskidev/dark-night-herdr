@@ -50,14 +50,30 @@ space "Sky glossary" idle
 space "Telescope sync" working "" cloud-box
 orch="$(herdr-app ls | python3 -c 'import json,sys; print(next(s["id"] for s in json.load(sys.stdin)["spaces"] if s["name"] == "Orchestrator"))')"
 herdr-app do space.select "{\"id\":\"$orch\"}" >/dev/null
-sleep 10   # agents print after 1.5 s; icons, role marks and the machine state need a few refreshes
-# A new window draws terminal output only on its next frame: a zoom step forces one.
-herdr-app do app.zoom_in >/dev/null && herdr-app do app.zoom_reset >/dev/null && sleep 1.5
+term="$(herdr-app ls | python3 -c 'import json,sys; print(next(s["tabs"][0]["terminals"][0]["terminal"] for s in json.load(sys.stdin)["spaces"] if s["id"] == sys.argv[1]))' "$orch")"
+# A new window draws a terminal only on its next frame: a zoom step forces one. Then wait until the
+# Orchestrator's terminal has the pane's size, tell its stand-in agent to draw, and wait until its input
+# box spans that width.
+herdr-app do app.zoom_in >/dev/null && herdr-app do app.zoom_reset >/dev/null
+size="$(python3 "$root/scripts/settle.py" size "$term")"
+hc keys "$term" enter >/dev/null
+python3 "$root/scripts/settle.py" screen "$term" "$size"
+# Icons, role marks and the machine state show on the sidebar's own refreshes: wait for every agent.
+agents() { herdr-app ls | python3 -c 'import json,sys; sys.exit(0 if sum(1 for s in json.load(sys.stdin)["spaces"] for t in s["tabs"] for x in t["terminals"] if x.get("status")) >= 6 else 1)'; }
+for _ in $(seq 1 60); do agents && break; sleep 0.5; done
+agents || { echo "workspace-shot: not every stand-in agent reported its status in 30 s" >&2; exit 1; }
 
-clean() { connected && herdr-app status | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("space") == sys.argv[1] and not d.get("overlays") else 1)' "$orch"; }
+why=""
+clean() {
+  connected || { why="the stand-in machine is not connected"; return 1; }
+  now="$(python3 "$root/scripts/settle.py" size "$term")"
+  [ "$now" = "$size" ] || { why="the Orchestrator's terminal changed from $size to $now"; return 1; }
+  herdr-app status | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("space") == sys.argv[1] and not d.get("overlays") else 1)' "$orch" \
+    || { why="another space or an overlay was showing: $(herdr-app status | tr -d '\n')"; return 1; }
+}
 for _ in $(seq 1 30); do
   if clean && herdr-app shot "$home/shot.png" >/dev/null && clean; then mv "$home/shot.png" "$out"; echo "wrote $out"; exit 0; fi
   sleep 1
 done
-echo "workspace-shot: no clean frame in 30 s (another space or a toast was showing); no image written" >&2
+echo "workspace-shot: no clean frame in 30 s ($why); no image written" >&2
 exit 1

@@ -66,9 +66,10 @@ scripts/screenshot.sh   # retake assets/preview.png (terminal colours)
 scripts/workspace.sh    # retake assets/workspace.png: installs from this repo into a throwaway window
 ```
 
-The author's config runs these whenever the live look changes and pushes the result. `workspace.sh` uses
-its own Herdr folder and hc session with stand-in agents, so the image never shows real work. Both
-screenshot scripts need Herdr on macOS. `node mods/roles.test.mjs` tests the role rules.
+The author's config runs these whenever the live look changes and pushes the result. Both screenshot
+scripts use their own Herdr folder and hc session with stand-in programs, so an image never shows real
+work. Before shooting, `scripts/settle.py` waits until the terminal keeps its pane's size for 1 s and the
+stand-in has drawn at that width (30 s, then it fails). Both need Herdr on macOS. `node mods/roles.test.mjs` tests the role rules.
 
 The sounds in `sounds/herdr-*.mp3` are Herdr's own (herdr-app `assets/sounds`, Apache-2.0).
 

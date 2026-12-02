@@ -5,11 +5,12 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 home="$(mktemp -d /tmp/dnh.XXXX)"   # short: the window's socket path must fit SUN_LEN
-export HERDR_APP_HOME="$home"
+export HERDR_APP_HOME="$home" HC_SESSION="dnh$$"   # its own hc session: none of your terminals
 app_pid="" space="" name="Dark Night preview"
 cleanup() {
   [ -n "$space" ] && herdr-app do space.close "{\"id\":\"$space\",\"confirmed\":true}" >/dev/null 2>&1 || true
   [ -n "$app_pid" ] && kill "$app_pid" 2>/dev/null || true
+  hc server stop >/dev/null 2>&1 || true
   rm -rf "$home"
 }
 trap cleanup EXIT
@@ -36,12 +37,19 @@ herdr-app do layout.switch '{"name":"preview"}' >/dev/null
 herdr-app do space.new "{\"name\":\"$name\",\"folder\":\"$root\",\"argv\":[\"bash\",\"$root/scripts/demo.sh\"],\"focus\":true}" >/dev/null
 space="$(herdr-app ls | python3 -c 'import json,sys; print(next(s["id"] for s in json.load(sys.stdin)["spaces"] if s["name"] == sys.argv[1]))' "$name")"
 herdr-app do space.select "{\"id\":\"$space\"}" >/dev/null
-sleep "${DEMO_WAIT:-4}"   # demo.sh waits 2 s, then prints
-# A new window draws a terminal's output only on its next frame: a zoom step forces one.
-herdr-app do app.zoom_in >/dev/null && herdr-app do app.zoom_reset >/dev/null && sleep 1.5
+term="$(herdr-app ls | python3 -c 'import json,sys; print(next(s["tabs"][0]["terminals"][0]["terminal"] for s in json.load(sys.stdin)["spaces"] if s["id"] == sys.argv[1]))' "$space")"
+# A new window draws a terminal only on its next frame: a zoom step forces one. Then wait until the
+# terminal has the pane's size, tell demo.sh to draw, and wait until it has drawn at that size.
+herdr-app do app.zoom_in >/dev/null && herdr-app do app.zoom_reset >/dev/null
+size="$(python3 "$root/scripts/settle.py" size "$term")"
+hc keys "$term" enter >/dev/null
+python3 "$root/scripts/settle.py" screen "$term" "$size" --text "1 skipped"
 # The image is public: shoot only while the preview space is shown and nothing floats over it (a toast
 # from another terminal names that terminal's space), and check again after the shot.
-clean() { herdr-app status | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("space") == sys.argv[1] and not d.get("overlays") else 1)' "$space"; }
+clean() {  # also unresized since the demo drew: a shot mid-resize shows the old layout
+  [ "$(python3 "$root/scripts/settle.py" size "$term")" = "$size" ] &&
+  herdr-app status | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("space") == sys.argv[1] and not d.get("overlays") else 1)' "$space"
+}
 ok=0
 for _ in $(seq 1 30); do
   if clean && herdr-app shot "$home/shot.png" >/dev/null && clean; then ok=1; break; fi
