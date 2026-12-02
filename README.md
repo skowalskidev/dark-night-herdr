@@ -68,8 +68,11 @@ scripts/workspace.sh    # retake assets/workspace.png: installs from this repo i
 
 The author's config runs these whenever the live look changes and pushes the result. Both screenshot
 scripts use their own Herdr folder and hc session with stand-in programs, so an image never shows real
-work. Before shooting, `scripts/settle.py` waits until the terminal keeps its pane's size for 1 s and the
-stand-in has drawn at that width (30 s, then it fails). Both need Herdr on macOS. `node mods/roles.test.mjs` tests the role rules.
+work. `workspace.sh` also uses a stand-in home with neutral repos and worktrees, runs its stand-in agents as
+`claude` with hc-run children, and frames Herdr's own render in the window's macOS chrome
+(`scripts/window.swift`). Before shooting, `scripts/settle.py` waits until the terminal keeps its pane's
+size for 1 s, the stand-in has drawn at that width and the agent icons have loaded (30 s, then it fails).
+Both need Herdr on macOS; `workspace.sh` also needs swiftc and screen recording allowed for your terminal. `node mods/roles.test.mjs` tests the role rules.
 
 The sounds in `sounds/herdr-*.mp3` are Herdr's own (herdr-app `assets/sounds`, Apache-2.0).
 
