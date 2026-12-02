@@ -3,7 +3,7 @@
 A pure black look for [Herdr](https://herdr.dev) with soft pastel colours: the theme, plus the layout,
 sidebar mods and alert settings that go with it.
 
-![Dark Night in Herdr: spaces, agents and a coding agent's pane](assets/workspace.png)
+![Dark Night in Herdr: spaces, agents and a coding agent's pane](preview.png)
 
 ## Install with an AI agent
 
@@ -29,6 +29,11 @@ checks the result. [AGENTS.md](AGENTS.md) has every step.
 The mods are patches over Herdr's shipped `spaces`, `agents` and `toast` mods (Herdr's [mod API](https://herdr.dev)),
 so Herdr updates keep arriving. Which spaces count as Orchestrator and Reviewer comes from
 `agent-roles.json` in Herdr's folder, or the file the `agent_roles` key in `settings.json` names.
+
+The repo is also a Herdr layout share (topic `herdr-layout`, listed at herdr.dev/layouts):
+`layouts/simon.json`, the whole mod folders in `mods/simon-*/`, [RECIPE.md](RECIPE.md) (the brief an agent
+builds the layout from with an empty folder) and `preview.png`. `scripts/capture.sh` keeps the mod folders
+in step with the patches.
 
 ## Install by hand
 
@@ -63,7 +68,7 @@ The `colors` block also sets accents some Herdr mods read: `remote` (`#7ab8f5`) 
 scripts/capture.sh      # copy the live look from Herdr's folder back into this repo
 scripts/palette.py      # rewrite palette.md from the theme
 scripts/screenshot.sh   # retake assets/preview.png (terminal colours)
-scripts/workspace.sh    # retake assets/workspace.png: installs from this repo into a throwaway window
+scripts/workspace.sh    # retake preview.png: installs from this repo into a throwaway window
 ```
 
 The author's config runs these whenever the live look changes and pushes the result. Both screenshot
