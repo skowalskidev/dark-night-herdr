@@ -23,7 +23,7 @@ curl -fsSL https://raw.githubusercontent.com/skowalskidev/dark-night-herdr/main/
 python3 -c 'import json,sys; t=json.load(open(sys.argv[1])); assert len(t["ansi"]) == 16' "$tmp"
 dst="$HERDR_HOME/themes/dark-night.json"
 if [ -f "$dst" ] && ! cmp -s "$tmp" "$dst"; then cp "$dst" "$dst.bak.$(date +%Y%m%d%H%M%S)"; fi
-cp "$tmp" "$dst" && rm "$tmp"
+cp "$tmp" "$dst" && chmod 644 "$dst" && rm "$tmp"
 ```
 
 Expect no output. Herdr picks up new files in `themes/` by itself; no restart.

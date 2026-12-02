@@ -2,9 +2,20 @@
 
 A pure black theme for [Herdr](https://herdr.dev) with soft pastel colours.
 
-![Dark Night in Herdr](assets/preview.png)
+![Dark Night in Herdr: spaces, agents and a coding agent's pane](assets/workspace.png)
 
-## Install
+## Install with an AI agent
+
+Paste this into Claude Code, Codex or any coding agent:
+
+```text
+Install the Dark Night theme for Herdr from https://github.com/skowalskidev/dark-night-herdr. Follow its AGENTS.md.
+```
+
+The agent finds Herdr's folder, backs up what it replaces, copies the theme in, offers the matching font,
+turns the theme on and checks it. [AGENTS.md](AGENTS.md) has every step.
+
+## Install by hand
 
 1. Copy the theme into Herdr's themes folder:
 
@@ -13,7 +24,7 @@ A pure black theme for [Herdr](https://herdr.dev) with soft pastel colours.
    cp dark-night-herdr/themes/dark-night.json ~/.config/herdr-app/themes/
    ```
 
-   Expect `dark-night` to appear in Herdr's theme picker straight away.
+   Expect `dark-night` in Herdr's theme picker straight away.
 
 2. Pick it: open Settings and choose **dark-night**, or run:
 
@@ -23,6 +34,8 @@ A pure black theme for [Herdr](https://herdr.dev) with soft pastel colours.
 
 3. Optional, the font it was made with: merge `extras/settings.json` into `~/.config/herdr-app/settings.json`
    (JetBrains Mono 13, weight 500, line height 1.2).
+
+![Dark Night terminal colours](assets/preview.png)
 
 ## Palette
 
