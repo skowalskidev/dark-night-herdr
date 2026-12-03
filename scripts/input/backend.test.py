@@ -128,6 +128,18 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
         self.assertEqual((measured["row_height"], measured["cell_width"], measured["scale"]), (22,8,2))
         self.assertFalse(self.calls())
 
+    def test_stalled_core_command_has_a_deadline_and_preserves_delivery_uncertainty(self):
+        import importlib.util
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("input_backend", ADAPTER)
+        backend = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(backend)
+        with patch.object(backend.subprocess, "run", side_effect=subprocess.TimeoutExpired("hc", 90)) as run:
+            with self.assertRaisesRegex(ValueError, "Delivery unconfirmed"):
+                backend.command_json(["hc", "send"], "Delivery unconfirmed. Check the terminal before resending.")
+            self.assertIsInstance(run.call_args.kwargs["timeout"], (int, float))
+            self.assertGreater(run.call_args.kwargs["timeout"], 60)
+
     def test_active_target_and_native_capture_folder(self):
         app = self.home / "fake-app"
         app.write_text("#!/usr/bin/env python3\nimport sys\nassert sys.argv[1:] == ['status']\n"

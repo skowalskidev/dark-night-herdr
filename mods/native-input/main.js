@@ -27,7 +27,7 @@ export function makeRequest(root, node = "node") {
     if (!directory?.startsWith("/")) throw Error("Cannot prepare private input storage.");
     const file = directory + "/" + (++next) + ".json";
     await writeTextFile(file, JSON.stringify({ action: operation, session, payload }), null);
-    return decode(await exec(node, [root + "/scripts/input/core.mjs", "request", "--backend", backend, "--request-file", file]));
+    return decode(await exec(node, [root + "/scripts/input/core.mjs", "request", "--backend", backend, "--request-file", file], { timeout: operation === "send" ? 600000 : 30000 }));
   };
 }
 
@@ -70,7 +70,7 @@ export default class InlineInput extends View {
         const command = await nextCommand();
         if (command === "focus") { this.poll(); this.field.focus(); }
         if (command === "pi") run("layout.switch", { name: "dark-night-input" });
-        if (command === "paste" && this.fieldFocused) this.import("paste");
+        if (command === "paste") this.paste();
       }
     });
   }
@@ -236,10 +236,17 @@ export default class InlineInput extends View {
     state.delivery.submit(entry);
   }
 
+  paste() {
+    if (this.fieldFocused) this.import("paste");
+    else run("terminal.paste");
+  }
+
   import(operation, paths) {
     const target = this.target;
     if (!target || target !== this.current()) return;
     const state = this.session(target), before = this.field.value(), range = this.field.selected_range();
+    if (operation === "paste" && state.pastePending) return;
+    if (operation === "paste") state.pastePending = true;
     state.imports++;
     this.cx.spawn(async () => {
       try {
@@ -257,7 +264,7 @@ export default class InlineInput extends View {
         }
         state.message = "";
       } catch (error) { this.notice(target, error.message); }
-      finally { state.imports--; this.cx.notify(); }
+      finally { state.imports--; if (operation === "paste") state.pastePending = false; this.cx.notify(); }
     });
   }
 

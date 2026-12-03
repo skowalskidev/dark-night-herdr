@@ -50,6 +50,20 @@ class InputLayoutTests(unittest.TestCase):
         self.assertEqual(installer.input_layout(pi, Path("/example/install"), "native"), native)
         self.assertEqual(installer.input_layout(native, Path("/example/install")), pi)
 
+    def test_trial_layout_keeps_clicked_sizes_and_existing_trial_preferences(self):
+        import json
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            state = home / "layouts/.state"
+            state.mkdir(parents=True)
+            (state / "source.json").write_text(json.dumps({"nodes": {"sidebar": {"size": {"px": 380}}, "root": {"font_size": 15}, "gone": {"hidden": True}}}))
+            (state / "trial.json").write_text(json.dumps({"nodes": {"sidebar": {"size": {"px": 410}}}}))
+            tree = {"id": "root", "children": [{"id": "sidebar"}, {"id": "terminal"}]}
+            installer.write_trial_layout(home, "trial", tree, "source")
+            current = json.loads((state / "trial.json").read_text())
+            self.assertEqual(current["file"], tree)
+            self.assertEqual(current["nodes"], {"sidebar": {"size": {"px": 410}}, "root": {"font_size": 15}})
+
     def test_trial_dispatch_leaves_existing_look_and_notifications_untouched(self):
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary)

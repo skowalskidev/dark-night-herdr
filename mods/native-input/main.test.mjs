@@ -10,18 +10,20 @@ const code = fs.readFileSync(new URL("main.js", import.meta.url), "utf8")
   .replace("export default class ", "class ");
 const wait = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture() {
+function fixture(command = null) {
   let expected = "t1", text = "", range = { start: 0, end: 0 };
-  const tasks = [], sends = [], callbacks = {};
+  const tasks = [], sends = [], callbacks = {}, commands = [];
   const context = vm.createContext({ View: class {}, VirtualListScrollHandle: { new: () => ({ scroll_to_item() {} }) }, sourceAgent, createDelivery, recoveryDraft,
-    checking: () => true, props: () => ({ root: "/fixture" }),
+    checking: () => command === null,
+    nextCommand: () => { if (command) { const value = command; command = ""; return Promise.resolve(value); } return new Promise(() => {}); },
+    run: (...args) => commands.push(args), props: () => ({ root: "/fixture" }),
     agents: () => [{ space: expected, tab: expected, address: expected }],
     focused: () => ({ space: expected, tab: expected, terminal: expected }),
     TextareaState: { new: () => ({ value: () => text, selected_range: () => range,
       set_value(v) { text = v; callbacks.change?.(); }, set_selected_range(v) { range = v; },
       set_auto_grow() {}, set_soft_wrap() {}, focus() {}, on(key, fn) { callbacks[key] = fn; } }) } });
   vm.runInContext(code + "\nglobalThis.Inline = InlineInput;", context);
-  const cx = { notify() {}, focus_handle() {}, bind_keys() {}, timer: { after() {} },
+  const cx = { notify() {}, focus_handle() {}, bind_keys() {}, timer: { after() {}, every() {} },
     spawn(fn) { const promise = Promise.resolve().then(() => fn(cx)); tasks.push(promise); } };
   const app = new context.Inline();
   app.init({}, cx);
@@ -31,7 +33,7 @@ function fixture() {
     throw Error(action);
   };
   app.poll();
-  return { app, sends, changeTarget(value) { expected = value; app.poll(); },
+  return { app, sends, commands, changeTarget(value) { expected = value; app.poll(); },
     type(v) { app.field.set_value(v); app.field.set_selected_range({ start: v.length, end: v.length }); }, value: () => text };
 }
 
@@ -154,4 +156,42 @@ test("reported font changes refresh metrics and a recovered helper clears its ow
   assert.equal(count, 2);
   size = 15; app.measureAfter = 0; app.refreshMetrics(); await wait();
   assert.equal(app.rowHeight, 22.5);
+});
+
+test("layout paste command preserves the sibling terminal and imports only in the focused field", async () => {
+  const terminal = fixture("paste");
+  let captures = 0;
+  terminal.app.import = () => { captures++; };
+  await wait();
+  assert.deepEqual(terminal.commands, [["terminal.paste"]]);
+  assert.equal(captures, 0);
+  const field = fixture("paste");
+  field.app.fieldFocused = true;
+  field.app.import = () => { captures++; };
+  await wait();
+  assert.deepEqual(field.commands, []);
+  assert.equal(captures, 1);
+});
+
+test("overlapping paste hooks consume the clipboard once while file drops remain independent", async () => {
+  const f = fixture();
+  const calls = [], releases = [];
+  f.app.request = (action, _, payload) => { if (action === "history") return Promise.resolve({ history: [] }); calls.push(action); return new Promise(resolve => releases.push(resolve)); };
+  f.app.import("paste");
+  f.app.import("paste");
+  await wait();
+  assert.deepEqual(calls, ["paste"]);
+  releases.shift()({ attachments: [{ path: "/fixture/a", name: "a.png" }] });
+  await wait();
+  f.app.import("paste");
+  await wait();
+  assert.deepEqual(calls, ["paste", "paste"]);
+  f.app.import("attach", ["/fixture/drop.png"]);
+  await wait();
+  assert.deepEqual(calls, ["paste", "paste", "attach"]);
+  releases.shift()({ attachments: [] });
+  releases.shift()({ attachments: [{ path: "/fixture/drop.png", name: "drop.png" }] });
+  await wait();
+  assert.equal(f.app.session("t1").imports, 0);
+  assert.equal(f.app.session("t1").draft.attachments.length, 2);
 });

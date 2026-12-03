@@ -208,10 +208,10 @@ def attach(base, values):
 def command_json(argv, failure, *, clipboard=False):
     try:
         result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True,
-                                timeout=15 if clipboard else None)
+                                timeout=15 if clipboard else 90)
         data = json.loads(result.stdout)
     except subprocess.TimeoutExpired:
-        raise ValueError("The clipboard provider timed out after 15 seconds. Copy the image again.") from None
+        raise ValueError("The clipboard provider timed out after 15 seconds. Copy the image again." if clipboard else failure) from None
     except (OSError, ValueError):
         raise ValueError(failure) from None
     if isinstance(data, dict):

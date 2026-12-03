@@ -69,6 +69,21 @@ def input_layout(original, root, kind="pi"):
     return tree
 
 
+def write_trial_layout(home, name, tree, source_layout):
+    def load_nodes(layout):
+        saved = home / "layouts/.state" / f"{layout}.json"
+        return json.loads(saved.read_text()).get("nodes", {}) if saved.exists() else {}
+    nodes = {**load_nodes(source_layout), **load_nodes(name)}
+    def ids(node):
+        return {node.get("id"), *(item for child in node.get("children", []) for item in ids(child))}
+    present = ids(tree)
+    (home / "layouts" / f"{name}.json").write_text(json.dumps(tree, indent=2) + "\n")
+    state = home / "layouts/.state"
+    state.mkdir(exist_ok=True)
+    (state / f"{name}.json").write_text(json.dumps({"nodes": {key: value for key, value in nodes.items() if key in present},
+                                                 "file": tree}, indent=2) + "\n")
+
+
 def install(home, source_layout=None, *, select=True):
     app = ROOT / "scripts/input"
     package = app / "node_modules/@earendil-works/pi-tui/package.json"
@@ -103,7 +118,7 @@ def install(home, source_layout=None, *, select=True):
     original = json.loads(path.read_text())
     for name, kind in [(LAYOUT, "pi"), (NATIVE_LAYOUT, "native")]:
         tree = input_layout(original, ROOT, kind)
-        (home / "layouts" / f"{name}.json").write_text(json.dumps(tree, indent=2) + "\n")
+        write_trial_layout(home, name, tree, source_layout)
     keys_path = home / "keys.json"
     keys = json.loads(keys_path.read_text())
     terminal = keys.setdefault("terminal", {})
