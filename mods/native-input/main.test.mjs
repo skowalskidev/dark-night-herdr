@@ -5,6 +5,7 @@ import test from "node:test";
 import { sourceAgent } from "../input-target.js";
 import { createDelivery, recoveryDraft } from "../input-delivery.js";
 import { createSkillIndex } from "../skill-index.js";
+import { frameStyle } from "../styles.js";
 
 const code = fs.readFileSync(new URL("main.js", import.meta.url), "utf8")
   .replace(/^import .*;$/gm, "").replaceAll("export function ", "function ")
@@ -270,21 +271,47 @@ test("image preview and remove controls use the native element API and private n
     return node;
   }
   const context=vm.createContext({View:class{},div:()=>element("div"),image:path=>element("image",path),
-    h_flex:()=>element("row"),v_flex:()=>element("column"),Button:{new:()=>element("button")},
-    Popover:{new:()=>element("popover")},window:{bounds:()=>({width:1200,height:800})}});
+    h_flex:()=>element("row"),v_flex:()=>element("column"),Button:{new:key=>{const node=element("button");node.key=key;return node;}},
+    HoverCard:{new:()=>element("hover")},window:{bounds:()=>({width:1200,height:800})}});
   vm.runInContext(code+"\nglobalThis.Inline=InlineInput;",context);
   const app=new context.Inline(), original="/fixture/owned/original.jpg";
   Object.assign(app,{target:"t1",previews:new Map([[original,{thumbnail:"/fixture/owned/previews/small.png",preview:"/fixture/owned/previews/large.png",thumbnail_asset:"data/native-input-previews/t1/small.png",preview_asset:"data/native-input-previews/t1/large.png",width:256,height:128}]])});
-  let removed;
+  let removed, opened;
+  app.openImage=(target,path)=>{opened={target,path};};
   app.removeAttachment=(target,path)=>{removed={target,path};};
   app.attachment({path:original,name:"original.jpg"},{raised:"#222",popover:"#111"},1);
   assert.deepEqual(nodes.filter(n=>n.kind==="image").map(n=>n.path),["data/native-input-previews/t1/small.png","data/native-input-previews/t1/large.png"]);
   const small=nodes.find(n=>n.kind==="image");
   assert.equal(small.wValue,64); assert.equal(small.hValue,32); assert.equal(small.roundedValue,4);
-  const button=nodes.find(n=>n.kind==="button");
+  const button=nodes.find(n=>n.kind==="button"&&n.key.startsWith("remove-"));
   assert.deepEqual(button.children,["×"]);
   let stopped=false;
   button.click(null,{stop_propagation(){stopped=true;}});
   assert.equal(stopped,true);
   assert.deepEqual(removed,{target:"t1",path:original});
+  assert.ok(nodes.some(n=>n.kind==="hover"));
+  nodes.find(n=>n.kind==="button"&&n.key.startsWith("thumbnail-")).click(null,{stop_propagation(){}});
+  assert.deepEqual(opened,{target:"t1",path:original});
+});
+
+
+test("field outline resolves pane radius and live focused tokens in light and dark themes", () => {
+  const pane={radius:10,border:{width:1,color:"border"},focus:{width:1,color:"accent"}};
+  for(const colors of [{border:"#444444",accent:"#b0c8ff",input:"#111111"},{border:"#777777",accent:"#274c99",input:"#ffffff"}]) {
+    assert.deepEqual(frameStyle(colors,pane,false),{border:colors.border,background:colors.input,radius:10});
+    assert.deepEqual(frameStyle(colors,pane,true),{border:colors.accent,background:colors.input,radius:10});
+  }
+  assert.equal(frameStyle({border:"#444444"},{radius:14},false).radius,14);
+});
+
+test("full-image click opens only its original file through macOS without submitting", async () => {
+  const calls=[],tasks=[];
+  const context=vm.createContext({View:class{},exec:async(...args)=>{calls.push(args);return{code:0};}});
+  vm.runInContext(code+"\nglobalThis.Inline=InlineInput;",context);
+  const app=new context.Inline();app.cx={spawn(fn){tasks.push(fn());}};
+  app.openImage("t1","/fixture/original image.png");
+  await Promise.all(tasks);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0][0],"/usr/bin/open");
+  assert.deepEqual(Array.from(calls[0][1]),["/fixture/original image.png"]);
 });

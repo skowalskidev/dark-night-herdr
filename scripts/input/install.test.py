@@ -30,6 +30,16 @@ class InputLayoutTests(unittest.TestCase):
         self.assertEqual(installer.input_layout(result, Path("/example/install")), result)
         self.assertNotIn("pi-input", str(original))
 
+    def test_native_outline_uses_the_original_pane_style(self):
+        frame = {"radius": 10, "border": {"width": 1, "color": "border"},
+                 "focus": {"width": 1, "color": "accent"}}
+        terminal = {"id": "terminal", "type": "block", "content": {"agent": "focused", "pane": frame}}
+        original = {"id": "root", "type": "column", "children": [terminal]}
+        tree = installer.input_layout(original, Path("/fixture/install"), "native")
+        body, field = tree["children"][0]["children"]
+        self.assertEqual(body, terminal)
+        self.assertEqual(field["content"]["props"]["paneFrame"], frame)
+
     def test_native_entry_selects_inline_layout_without_spawning_a_window(self):
         with patch.object(installer.subprocess, "run") as run, patch.object(installer.subprocess, "Popen") as spawn:
             installer.open_native("fixture/t7")

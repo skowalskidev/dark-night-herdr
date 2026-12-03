@@ -38,8 +38,8 @@ See Apple’s [pasteboard](https://developer.apple.com/documentation/appkit/nspa
 The physical [Universal Clipboard](https://support.apple.com/102430) check remains separate from fixtures.
 
 Native attachments appear as rounded, aspect-preserved thumbnails in a horizontally scrollable strip.
-The 64 logical-pixel bound is a local trial choice. Click an image to preview its larger private PNG;
-use its separate × to remove it from the draft. ImageIO creates bounded, orientation-normalized PNG previews in private session folders under
+The 64 logical-pixel bound is a local trial choice. Hover an image for its larger anchored private PNG; click to open the full original in macOS.
+Use its separate × to remove it from the draft. ImageIO creates bounded, orientation-normalized PNG previews in private session folders under
 `HERDR_APP_HOME/data/native-input-previews/`, using app-relative asset paths supported by GPUI.
 Original attachments stay in their XDG session folder. Thumbnail metadata never replaces the original path sent to the agent, and
 removing a draft attachment does not delete its file or history. Failed previews retain a readable
@@ -66,3 +66,8 @@ Primary behavior references: [Warp’s docked input](https://docs.warp.dev/termi
 [VS Code’s suggestion layout](https://github.com/microsoft/vscode/blob/379592597900b25a7498735d5a0e70f4e434dbec/src/vs/workbench/services/suggest/browser/simpleSuggestWidget.ts#L755-L865),
 [Zed’s local send event](https://github.com/zed-industries/zed/blob/0df3247a974614936f54feb8eab682ba61ced894/crates/agent_ui/src/message_editor.rs#L1000-L1007)
 and [Herdr’s delivery guards](https://github.com/herdrdev/herdr-core/blob/master/schema/README.md).
+
+The docked field uses the terminal pane's radius and border/focus token names, carried by the installer
+from its source layout. Canonical `mods/styles.js` resolves the live theme tokens for the border.
+The built-in HoverCard owns preview hover delays and keeps its popup inside the window. The original
+Claude Code prompt remains visible above the companion field; no Agent SDK frontend is added.

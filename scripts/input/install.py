@@ -21,7 +21,7 @@ NATIVE_LAYOUT = "dark-night-native-input"
 MOD_HELPERS = {
     "pi-input": ("sidebar.js", "input-target.js"),
     "native-input": ("sidebar.js", "input-target.js", "input-delivery.js", "skill-index.js",
-                     "pi-fuzzy.js", "pi-fuzzy.LICENSE"),
+                     "pi-fuzzy.js", "pi-fuzzy.LICENSE", "styles.js"),
 }
 
 
@@ -55,6 +55,7 @@ def input_layout(original, root, kind="pi"):
             content = child.get("content", {})
             if content.get("tab") == "active" or content.get("agent") == "focused":
                 if kind == "native":
+                    native_footer["content"]["props"]["paneFrame"] = {key: copy.deepcopy(value) for key, value in content.get("pane", {}).items() if key in {"radius", "border", "focus"}}
                     node["children"][index] = {"id": "native-input-work", "type": "column", "children": [child, native_footer]}
                     return True
                 # Add below the terminal block, preserving its original header/controls.

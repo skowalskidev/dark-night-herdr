@@ -1,9 +1,10 @@
 import { View, div, image } from "gpui-kit";
-import { Textarea, TextareaState, Popup, Popover, Button, VirtualListScrollHandle, v_virtual_list, h_flex, v_flex } from "gpui-base";
+import { Textarea, TextareaState, Popup, HoverCard, Button, VirtualListScrollHandle, v_virtual_list, h_flex, v_flex } from "gpui-base";
 import { agents, checking, exec, focused, nextCommand, props, run, settings, theme, watchFolder, writeTextFile } from "herdr";
 import { sourceAgent } from "./input-target.js";
 import { createDelivery, recoveryDraft } from "./input-delivery.js";
 import { createSkillIndex } from "./skill-index.js";
+import { frameStyle } from "./styles.js";
 
 const fieldContext = "HerdrInlineMessage";
 const menuContext = "HerdrInlineChoices";
@@ -312,17 +313,27 @@ export default class InlineInput extends View {
     this.cx.notify();
   }
 
+  openImage(target, path) {
+    this.cx.spawn(async () => {
+      try {
+        const result = await exec("/usr/bin/open", [path]);
+        if (result.code !== 0) throw Error("Cannot open this image.");
+      } catch (error) { this.notice(target, error.message); }
+    });
+  }
+
   attachment(item, colors, zoom) {
     const preview = this.previews.get(item.path), target = this.target;
     const size = imageSize(preview, 64 * zoom, 64 * zoom);
-    const trigger = div().id("thumbnail-" + item.path).w(64 * zoom).h(64 * zoom)
+    const trigger = Button.new("thumbnail-" + item.path).w(64 * zoom).h(64 * zoom)
       .flex_none().flex().items_center().justify_center().rounded(6).overflow_hidden().bg(colors.raised)
-      .cursor_pointer().tooltip(preview?.error || item.name).accessibility_label("Preview " + item.name)
+      .cursor_pointer().tooltip(preview?.error || item.name).accessibility_label("Open " + item.name)
+      .on_click((_, cx) => { cx.stop_propagation(); this.openImage(target, item.path); })
       .child(preview?.thumbnail_asset ? image(preview.thumbnail_asset).w(size.width).h(size.height).rounded(4) : div().text_size(11).child(item.name));
     const bounds = window.bounds();
     const large = imageSize(preview, Math.max(64, Math.min(640 * zoom, bounds.width - 32)),
       Math.max(64, Math.min(480 * zoom, bounds.height - 64)));
-    const control = preview?.thumbnail_asset ? Popover.new("preview-" + item.path).trigger(trigger)
+    const control = preview?.thumbnail_asset ? HoverCard.new("preview-" + item.path).trigger(trigger)
       .content(v_flex().gap(6).p(8).bg(colors.popover).rounded(6)
         .child(image(preview.preview_asset).w(large.width).h(large.height).rounded(4))
         .child(div().text_size(11).truncate().child(item.name))) : trigger;
@@ -397,9 +408,10 @@ export default class InlineInput extends View {
 
   render() {
     const colors = theme(), look = settings();
+    const frame = frameStyle(colors, props()?.paneFrame, this.fieldFocused);
     const state = this.sessions.get(this.target);
     const chips = state?.draft.attachments || [];
-    let field = Textarea.new(this.field).w_full().px(6).text_color(colors.foreground);
+    let field = Textarea.new(this.field).w_full().px(6).bg(frame.background).text_color(colors.foreground);
     if (look.font_family) field = field.font_family(look.font_family);
     const size = look.font_size * (look.zoom || 1);
     if (size) field = field.text_size(size);
@@ -426,7 +438,8 @@ export default class InlineInput extends View {
     }).child(field);
     const popup = Popup.new("inline-skills", intrinsic).anchor("bottom_left")
       .when(this.items.length > 0, el => el.content(list));
-    let root = v_flex().id("inline-message").w_full().min_h(0).bg(colors.background).track_focus(this.handle)
+    let root = v_flex().id("inline-message").w_full().h_full().min_h(0).bg(frame.background)
+      .border_1().border_color(frame.border).rounded(frame.radius).p(4).track_focus(this.handle)
       .key_context(fieldContext)
       .on_drop((event, cx) => { cx.stop_propagation(); if (event.paths?.length) this.import("attach", event.paths); });
     const bind = (el, key, fn) => el.on_action(action(key), (_, cx) => { cx.stop_propagation(); fn(); });
