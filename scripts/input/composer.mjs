@@ -1,4 +1,5 @@
-// Pi Editor and CombinedAutocompleteProvider, MIT.
+// Pi Editor and CombinedAutocompleteProvider, @earendil-works/pi-tui 1.8.0, MIT.
+// Upstream repository: 125,429 stars when researched on 2026-12-03.
 // https://github.com/earendil-works/pi/tree/main/packages/tui
 import { backendCall, skillProvider, skillToken } from './core.mjs'
 export { backendCall, skillProvider } from './core.mjs'
