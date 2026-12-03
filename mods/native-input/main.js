@@ -322,7 +322,7 @@ export default class InlineInput extends View {
     });
   }
 
-  attachment(item, colors, zoom) {
+  attachment(item, colors, zoom, textColor = colors.foreground) {
     const preview = this.previews.get(item.path), target = this.target;
     const size = imageSize(preview, 64 * zoom, 64 * zoom);
     const trigger = Button.new("thumbnail-" + item.path).w(64 * zoom).h(64 * zoom)
@@ -334,11 +334,11 @@ export default class InlineInput extends View {
     const large = imageSize(preview, Math.max(64, Math.min(640 * zoom, bounds.width - 32)),
       Math.max(64, Math.min(480 * zoom, bounds.height - 64)));
     const control = preview?.thumbnail_asset ? HoverCard.new("preview-" + item.path).trigger(trigger)
-      .content(v_flex().gap(6).p(8).bg(colors.popover).rounded(6)
+      .content(v_flex().gap(6).p(8).bg(colors.popover).text_color(colors.foreground).rounded(6)
         .child(image(preview.preview_asset).w(large.width).h(large.height).rounded(4))
         .child(div().text_size(11).truncate().child(item.name))) : trigger;
     return h_flex().gap(2).flex_none().items_start().child(control)
-      .child(Button.new("remove-" + item.path).child("×").w(20).h(20)
+      .child(Button.new("remove-" + item.path).child("×").w(20).h(20).text_color(textColor)
         .tooltip("Remove " + item.name).accessibility_label("Remove " + item.name)
         .on_click((_, cx) => { cx.stop_propagation(); this.removeAttachment(target, item.path); }));
   }
@@ -411,7 +411,7 @@ export default class InlineInput extends View {
     const frame = frameStyle(colors, props()?.paneFrame, this.fieldFocused);
     const state = this.sessions.get(this.target);
     const chips = state?.draft.attachments || [];
-    let field = Textarea.new(this.field).w_full().px(6).bg(frame.background).text_color(colors.foreground);
+    let field = Textarea.new(this.field).w_full().px(6).bg(frame.background).text_color(frame.foreground);
     if (look.font_family) field = field.font_family(look.font_family);
     const size = look.font_size * (look.zoom || 1);
     if (size) field = field.text_size(size);
@@ -438,7 +438,7 @@ export default class InlineInput extends View {
     }).child(field);
     const popup = Popup.new("inline-skills", intrinsic).anchor("bottom_left")
       .when(this.items.length > 0, el => el.content(list));
-    let root = v_flex().id("inline-message").w_full().h_full().min_h(0).bg(frame.background)
+    let root = v_flex().id("inline-message").w_full().h_full().min_h(0).bg(frame.background).text_color(frame.foreground)
       .border_1().border_color(frame.border).rounded(frame.radius).p(4).track_focus(this.handle)
       .key_context(fieldContext)
       .on_drop((event, cx) => { cx.stop_propagation(); if (event.paths?.length) this.import("attach", event.paths); });
@@ -456,9 +456,9 @@ export default class InlineInput extends View {
     root = root.child(body.child(popup));
     if (chips.length) root = root.child(h_flex().id("attachment-strip").gap(6).px(6).py(3)
       .h(70 * (look.zoom || 1)).flex_none().overflow_x_scrollbar()
-      .children(chips.map(item => this.attachment(item, colors, look.zoom || 1))));
-    if (state?.delivery?.pending) root = root.child(div().px(6).text_size(11).text_color(colors.muted).child(state.delivery.pending + " pending"));
-    if (state?.message) root = root.child(div().px(6).text_size(11).text_color(colors.muted).child(state.message));
+      .children(chips.map(item => this.attachment(item, colors, look.zoom || 1, frame.foreground))));
+    if (state?.delivery?.pending) root = root.child(div().px(6).text_size(11).text_color(frame.muted).child(state.delivery.pending + " pending"));
+    if (state?.message) root = root.child(div().px(6).text_size(11).text_color(frame.muted).child(state.message));
     return root;
   }
 }

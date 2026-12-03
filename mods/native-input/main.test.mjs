@@ -261,7 +261,7 @@ test("image preview and remove controls use the native element API and private n
   const nodes=[];
   function element(kind,path) {
     const node={kind,path,children:[]}; nodes.push(node);
-    for (const method of ["id","w","h","flex_none","flex","items_center","justify_center","rounded","overflow_hidden","bg","cursor_pointer","tooltip","accessibility_label","text_size","truncate","gap","p","items_start"]) {
+    for (const method of ["id","w","h","flex_none","flex","items_center","justify_center","rounded","overflow_hidden","bg","cursor_pointer","tooltip","accessibility_label","text_size","text_color","truncate","gap","p","items_start"]) {
       node[method]=function(value) {this[method+"Value"]=value;return this;};
     }
     node.child=function(value){this.children.push(value);return this;};
@@ -297,9 +297,9 @@ test("image preview and remove controls use the native element API and private n
 
 test("field outline resolves pane radius and live focused tokens in light and dark themes", () => {
   const pane={radius:10,border:{width:1,color:"border"},focus:{width:1,color:"accent"}};
-  for(const colors of [{border:"#444444",accent:"#b0c8ff",input:"#111111"},{border:"#777777",accent:"#274c99",input:"#ffffff"}]) {
-    assert.deepEqual(frameStyle(colors,pane,false),{border:colors.border,background:colors.input,radius:10});
-    assert.deepEqual(frameStyle(colors,pane,true),{border:colors.accent,background:colors.input,radius:10});
+  for(const colors of [{border:"#444444",accent:"#b0c8ff",input:"#111111",background:"#000000",foreground:"#c4c6cc",muted:"#999999"},{border:"#777777",accent:"#274c99",input:"#ffffff",background:"#fafafa",foreground:"#000000",muted:"#444444"}]) {
+    assert.deepEqual(frameStyle(colors,pane,false),{border:colors.border,background:colors.background,foreground:colors.foreground,muted:colors.muted,radius:10});
+    assert.deepEqual(frameStyle(colors,pane,true),{border:colors.accent,background:colors.background,foreground:colors.foreground,muted:colors.muted,radius:10});
   }
   assert.equal(frameStyle({border:"#444444"},{radius:14},false).radius,14);
 });
@@ -314,4 +314,13 @@ test("full-image click opens only its original file through macOS without submit
   assert.equal(calls.length,1);
   assert.equal(calls[0][0],"/usr/bin/open");
   assert.deepEqual(Array.from(calls[0][1]),["/fixture/original image.png"]);
+});
+
+
+test("terminal background remains the source while field text stays readable in mixed palettes",()=>{
+ const colors={background:"#000000",foreground:"#000000",accent_foreground:"#ffffff",muted:"#444444",border:"#808080",accent:"#000080"};
+ const frame=frameStyle(colors,{radius:10},true);
+ assert.equal(frame.background,colors.background);
+ assert.equal(frame.foreground,colors.accent_foreground);
+ assert.equal(frame.muted,colors.accent_foreground);
 });
