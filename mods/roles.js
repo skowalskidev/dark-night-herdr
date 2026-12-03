@@ -1,4 +1,4 @@
-// Agent roles (Orchestrator, Reviewer): which spaces hold the agents Simon talks to.
+// Agent roles (Orchestrator, Reviewer): which spaces hold the designated role agents.
 // Pure, so it runs under node for the test; the mods pass Herdr's functions in.
 // Where the roles live: settings.json "agent_roles" (a path; "~/" is the home folder, a relative path is
 // inside Herdr's folder), else agent-roles.json in Herdr's folder. One file, read live.

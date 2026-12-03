@@ -241,7 +241,7 @@ def preview(base, values, helper, home):
         info = directory.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
             raise ValueError("Unsafe preview asset directory.")
-    folder = private_dir(private_dir(data / "native-input-previews") / base.name)
+    folder = private_dir(private_dir(data / "dark-night-previews") / base.name)
     for image in images:
         raw = command_json([helper, "--thumbnail", image["path"], "--destination", str(folder)],
                            "Could not preview this image.", clipboard=True)

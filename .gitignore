@@ -2,5 +2,3 @@ node_modules/
 __pycache__/
 *.pyc
 .DS_Store
-mods/pi-input/gpui-kit.d.ts
-mods/pi-input/jsconfig.json

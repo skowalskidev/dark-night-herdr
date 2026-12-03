@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { createSkillIndex } from '../../mods/skill-index.js'
-import { watchSkillDirectory } from './watch-skills.mjs'
+import { watch } from 'node:fs'
 
 const exec = promisify(execFile)
 const backend = fileURLToPath(new URL('./backend.py', import.meta.url))
@@ -65,7 +65,11 @@ test('real directory watches refresh edited, added, removed, and externally link
       loads++
       const {stdout} = await exec('python3',[backend,'skills','--home',home])
       return JSON.parse(stdout)
-    }, watch: watchSkillDirectory
+    }, watch(path, dirty) {
+      let timer
+      const observer = watch(path,{recursive:true},() => { clearTimeout(timer); timer=setTimeout(dirty,75) })
+      return () => {clearTimeout(timer); observer.close()}
+    }
   })
   t.after(() => index.close())
   await index.start()
@@ -86,4 +90,17 @@ test('real directory watches refresh edited, added, removed, and externally link
   await until(items => items.some(item => item.value === 'updated:two'))
   await rm(join(plugin,'one'),{recursive:true})
   await until(items => items.length === 1 && items[0].value === 'updated:two')
+})
+
+test('Unicode drafts preserve text around a replaced token', async () => {
+  const index = createSkillIndex({load: async () => ({skills:[{name:'verify',description:'Inspect a fixture'}]})})
+  await index.start()
+  const text = '🐈\nPlease 🦊 /verXX then send.'
+  const cursor = text.indexOf('XX')
+  const result = index.complete(text,cursor)
+  assert.deepEqual(result.range,{location:cursor-4,length:6})
+  const applied = index.apply(text,cursor,result.items[0])
+  assert.equal(applied.text,'🐈\nPlease 🦊 /verify then send.')
+  assert.equal(applied.cursor,applied.text.indexOf('then'))
+  index.close()
 })

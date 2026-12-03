@@ -6,7 +6,7 @@ import { agents, terminals, panes, focused, spaces, run, theme, shared, setShare
 import { roleFor, followRoles, roleIndex } from "./roles.js";
 import { attentionGlyph, machineOf, needsAttention, statusColor, summarize, workerStatus, styleRow, selectedAgent } from "./sidebar.js";
 
-// Agent roles get the remote cloud's treatment (see simon-spaces): role colour + icon, from the config's one source.
+// Agent roles get the remote cloud's treatment (see dark-night-spaces): role colour + icon, from the config's one source.
 let roles = [];   // set by followRoles from init
 function find(node, id) {
   if (node?.id === id) return node;
@@ -68,12 +68,12 @@ function workerCounts(t, records) {
     .when(local > 0, el => el.child(h_flex().gap(2).items_center()
       .child(svg("mods/workspace-chrome/monitor.svg").size(11).flex_none()).child(String(local))))
     .when(cloud > 0, el => el.child(h_flex().gap(2).items_center().text_color(t.remote ?? t.accent)
-      .child(svg("mods/simon-spaces/cloud.svg").size(11).flex_none()).child(String(cloud))))
+      .child(svg("mods/dark-night-spaces/cloud.svg").size(11).flex_none()).child(String(cloud))))
     .when(waiting > 0, el => el.child(h_flex().gap(2).items_center().text_color(statusColor(t, "blocked"))
       .child(attentionBadge(t)).child(String(waiting))));
 }
 const machineTag = (t, machine) => h_flex().flex_none().gap(3).items_center().text_size(10).text_color(t.remote ?? t.accent)
-  .child(svg("mods/simon-spaces/cloud.svg").size(11)).child(machine);
+  .child(svg("mods/dark-night-spaces/cloud.svg").size(11)).child(machine);
 const SORTS = [
   { id: "priority", label: "Priority", icon: "clock" },
   { id: "grouped", label: "Grouped by space", icon: "layers" },
@@ -405,7 +405,7 @@ export default class Agents extends View {
           })).child(pic)))
         .child(h_flex().flex_1().min_w(0).gap(5).items_center()
           .child(div().min_w(0).max_w(full && more ? 120 : 200).truncate().text_color(on ? t.foreground : full && role ? t[role] ?? t.accent : idle ? t.muted : t.foreground).child(name))
-          .when(full && Boolean(role), el => el.child(svg(`mods/simon-spaces/${role}.svg`).size(11).flex_none().text_color(t[role] ?? t.accent)))
+          .when(full && Boolean(role), el => el.child(svg(`mods/dark-night-spaces/${role}.svg`).size(11).flex_none().text_color(t[role] ?? t.accent)))
           .when(full && Boolean(more), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${more}`))))
         .when(Boolean(machine), el => el.child(machineTag(t, machine)))
         .when(subs.length > 0, el => el.child(fold(a, subs)))
@@ -449,7 +449,7 @@ export default class Agents extends View {
           cx.notify();
         })
         .child(div().truncate().text_color(statusColor(t, g.status, role ? t[role] ?? t.accent : t.dim)).child(g.label))
-        .when(Boolean(role), (el) => el.child(svg(`mods/simon-spaces/${role}.svg`).size(11).flex_none().text_color(t[role] ?? t.accent)))
+        .when(Boolean(role), (el) => el.child(svg(`mods/dark-night-spaces/${role}.svg`).size(11).flex_none().text_color(t[role] ?? t.accent)))
         .child(div().text_color(t.dim).child(workerCounts(t, g.members.map(a => ({ ...a, children: workersOf(a) })))))
         .child(div().flex_1())
         .when(!open, (el) => el
@@ -484,7 +484,7 @@ export default class Agents extends View {
                 .text_size(11)
                 .text_color(t.dim)
                 .hover((s) => s.text_color(t.foreground))
-                .on_click(() => openOverlay({ mod: "simon-agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }))
+                .on_click(() => openOverlay({ mod: "dark-night-agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }))
                 .tooltip(`Sort agents: ${sort.label}`)
                 .child(svg(`mods/workspace-chrome/${sort.icon}.svg`).size(14)),
             ),

@@ -1,6 +1,6 @@
 import { View, div, image } from "gpui-kit";
 import { Textarea, TextareaState, Popup, HoverCard, Button, VirtualListScrollHandle, v_virtual_list, h_flex, v_flex } from "gpui-base";
-import { agents, checking, exec, focused, nextCommand, props, run, settings, theme, watchFolder, writeTextFile } from "herdr";
+import { appHome, readTextFile, agents, checking, exec, focused, nextCommand, props, run, settings, theme, watchFolder, writeTextFile } from "herdr";
 import { sourceAgent } from "./input-target.js";
 import { createDelivery, recoveryDraft } from "./input-delivery.js";
 import { createSkillIndex } from "./skill-index.js";
@@ -19,9 +19,12 @@ function decode(result) {
   return value;
 }
 
-export function makeRequest(root, node = "node") {
-  let folder, next = 0;
+export function makeRequest() {
+  let runtime, folder, next = 0;
   return async (operation, session, payload) => {
+    runtime ??= readTextFile(appHome() + "/mods/dark-night-input/runtime.json").then(JSON.parse)
+      .catch(error => { runtime = null; throw error; });
+    const {root, node} = await runtime;
     if (typeof root !== "string" || !root.startsWith("/")) throw Error("The input installation is missing.");
     const backend = root + "/scripts/input/backend.py";
     folder ??= exec("python3", [backend, "request-folder"]).then(decode).catch(error => { folder = null; throw error; });
@@ -53,7 +56,7 @@ export default class InlineInput extends View {
     this.version = 0;
     this.lookup = "";
     this.fieldFocused = false;
-    this.request = makeRequest(props()?.root, props()?.node);
+    this.request = makeRequest();
     this.previews = new Map();
     this.index = createSkillIndex({
       load: () => this.request("skills", this.target),
@@ -100,7 +103,6 @@ export default class InlineInput extends View {
       for (;;) {
         const command = await nextCommand();
         if (command === "focus") { this.poll(); this.field.focus(); }
-        if (command === "pi") run("layout.switch", { name: "dark-night-input" });
         if (command === "paste") this.paste();
       }
     });

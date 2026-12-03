@@ -45,7 +45,7 @@ for r in "$repo" "$fake/dev/observatory" "$fake/dev/weather-station"; do mkdir -
 for b in star-chart sky-glossary telescope-sync; do git_ -C "$repo" worktree add -q "$trees/$b" -b "night-owl/$b"; done
 git_ -C "$repo" worktree add -q --detach "$trees/moonrise-times"
 cd "$fake"
-printf '{"frame.welcomed":"finished","layout":"simon","workspace.panels":[]}\n' > "$home/shared.json"   # no Files/Changes buttons, as the author runs it
+printf '{"frame.welcomed":"finished","layout":"dark-night","workspace.panels":[]}\n' > "$home/shared.json"   # no Files/Changes buttons, as the author runs it
 printf '{"last_run":"%s","presented":[]}\n' "$(herdr-app --version | awk '{print $NF}')" > "$home/update-notes.json"
 printf '{"state":"windowed","bounds":[60.0,60.0,1440.0,880.0]}\n' > "$home/window.json"
 

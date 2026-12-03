@@ -383,7 +383,7 @@ export default class Spaces extends View {
       const rebuilt = this.rebuilt(machine) || !!repair;
       const login = machine?.state === "needs_login" ? `hc machine login ${m}` : null;
       const folded = this.folded.has(m);
-      const icon = (m ? svg("mods/simon-spaces/cloud.svg").text_color(t.remote ?? t.accent) : svg("mods/workspace-chrome/monitor.svg")).size(13).flex_none();
+      const icon = (m ? svg("mods/dark-night-spaces/cloud.svg").text_color(t.remote ?? t.accent) : svg("mods/workspace-chrome/monitor.svg")).size(13).flex_none();
       const badge = div().absolute().right(-3).bottom(-2).size(6).rounded(3).border_1().border_color(t.chrome).bg(connected ? t.ansi2 : t.dim);
       const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
         .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6).tooltip(login ? `${m} needs a login: run ${login}. Click for Copy.` : m ? `${m} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer"))
@@ -519,8 +519,8 @@ export default class Spaces extends View {
           .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
           .when(!tree, el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(w.name))))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(w.active ? t.foreground : tree ? t.muted : role ? t[role] ?? t.accent : t.foreground).child(w.name))
-          .when(Boolean(role), el => el.child(svg(`mods/simon-spaces/${role}.svg`).size(13).flex_none().text_color(t[role] ?? t.accent)))
-          .when(Boolean(machineOf(w)), el => el.child(svg("mods/simon-spaces/cloud.svg").size(13).flex_none().text_color(t.remote ?? t.accent)))
+          .when(Boolean(role), el => el.child(svg(`mods/dark-night-spaces/${role}.svg`).size(13).flex_none().text_color(t[role] ?? t.accent)))
+          .when(Boolean(machineOf(w)), el => el.child(svg("mods/dark-night-spaces/cloud.svg").size(13).flex_none().text_color(t.remote ?? t.accent)))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
       );
   }

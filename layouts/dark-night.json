@@ -29,7 +29,7 @@
               "id": "agents",
               "type": "block",
               "content": {
-                "mod": "simon-agents"
+                "mod": "dark-night-agents"
               },
               "size": {
                 "weight": 1
@@ -40,7 +40,7 @@
               "id": "spaces",
               "type": "block",
               "content": {
-                "mod": "simon-spaces"
+                "mod": "dark-night-spaces"
               },
               "size": {
                 "weight": 1
@@ -91,33 +91,65 @@
           "type": "row",
           "children": [
             {
-              "id": "main",
-              "type": "block",
-              "content": {
-                "tab": "active",
-                "pane": {
-                  "header": {
-                    "content": {
-                      "mod": "pane"
-                    },
-                    "reveal": "always",
-                    "height": 30,
-                    "position": "top"
+              "id": "dark-night-input-work",
+              "type": "column",
+              "children": [
+                {
+                  "id": "main",
+                  "type": "block",
+                  "content": {
+                    "tab": "active",
+                    "pane": {
+                      "header": {
+                        "content": {
+                          "mod": "pane"
+                        },
+                        "reveal": "always",
+                        "height": 30,
+                        "position": "top"
+                      },
+                      "background": "background",
+                      "border": {
+                        "width": 1,
+                        "color": "border"
+                      },
+                      "focus": {
+                        "width": 1,
+                        "color": "accent"
+                      },
+                      "radius": 10,
+                      "gap": 8,
+                      "lone": true
+                    }
+                  }
+                },
+                {
+                  "id": "dark-night-input",
+                  "type": "block",
+                  "size": {
+                    "px": 44
                   },
-                  "background": "background",
-                  "border": {
-                    "width": 1,
-                    "color": "border"
-                  },
-                  "focus": {
-                    "width": 1,
-                    "color": "accent"
-                  },
-                  "radius": 10,
-                  "gap": 8,
-                  "lone": true
+                  "min": 40,
+                  "max": 190,
+                  "content": {
+                    "mod": "dark-night-input",
+                    "props": {
+                      "layoutNodeId": "dark-night-input",
+                      "paneFrame": {
+                        "border": {
+                          "width": 1,
+                          "color": "border"
+                        },
+                        "focus": {
+                          "width": 1,
+                          "color": "accent"
+                        },
+                        "radius": 10
+                      }
+                    }
+                  }
                 }
-              }
+              ]
             },
             {
               "id": "panel",
@@ -188,5 +220,6 @@
   "font_size": 13,
   "font_weight": 500,
   "terminal_line_height": 1.2,
-  "toast": "toast"
+  "toast": "toast",
+  "title": "Dark Night"
 }

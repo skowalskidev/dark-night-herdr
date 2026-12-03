@@ -1,5 +1,5 @@
-// Both editors query this snapshot in-process. The pinned Pi matcher is installed unchanged.
-import { fuzzyMatch } from './pi-fuzzy.js'
+// The inline field queries this cached skill snapshot in-process.
+import { fuzzyMatch } from './fuzzy.js'
 
 export function skillToken(line, col) {
   return line.slice(0, col).match(/(?:^|\s)(\/[\p{L}\p{N}_.:-]*)$/u)?.[1]

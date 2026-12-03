@@ -1,4 +1,4 @@
-// Shared completion adapter for the Pi and GPUI editors.
+// Private request-file bridge for the inline message field.
 import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
 import { lstat, open, realpath, unlink } from 'node:fs/promises'
@@ -6,11 +6,6 @@ import { homedir } from 'node:os'
 import { dirname, basename, join, isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { CombinedAutocompleteProvider } from '@earendil-works/pi-tui'
-
-import { createSkillIndex, skillToken } from '../../mods/skill-index.js'
-export { skillToken }
-
 export function backendCall(backend, session) {
   return (command, payload, signal) => new Promise((resolve, reject) => {
     const args = [backend, command]
@@ -25,36 +20,6 @@ export function backendCall(backend, session) {
     child.stdin.on('error', reject)
     child.stdin.end(payload ? JSON.stringify(payload) : undefined)
   })
-}
-
-// Pi still owns file, argument and ordinary editor completions. Slash skills
-// use the same synchronous snapshot and replacement spans as the native field.
-export function skillProvider(index) {
-  const base = new CombinedAutocompleteProvider([], process.cwd())
-  return {
-    shouldTriggerFileCompletion: base.shouldTriggerFileCompletion.bind(base),
-    getSuggestions(lines, row, col, options) {
-      if (!skillToken(lines[row], col)) return base.getSuggestions(lines, row, col, options)
-      const result = index.complete(lines[row], col)
-      return result.items.length ? result : null
-    },
-    applyCompletion(lines, row, col, item, prefix) {
-      if (prefix !== skillToken(lines[row], col)) return base.applyCompletion(lines, row, col, item, prefix)
-      const applied = index.apply(lines[row], col, item)
-      const next = [...lines]
-      next[row] = applied.text
-      return {lines: next, cursorLine: row, cursorCol: applied.cursor}
-    }
-  }
-}
-
-// Compatibility for one-shot CLI callers. Neither editor uses this route for keystrokes.
-async function completeDraft(action, payload, backend) {
-  const index = createSkillIndex({load: () => backendCall(backend)('skills'), onError: error => { throw error }})
-  if (action === 'apply') return index.apply(payload.text, payload.cursor, payload.item)
-  if (action !== 'complete') throw Error('Invalid completion request.')
-  await index.start()
-  return index.complete(payload.text, payload.cursor)
 }
 
 const maximumRequestBytes = 4 * 1024 * 1024
@@ -95,7 +60,6 @@ async function dispatchRequest(backend, { action, session, payload }) {
     throw Error('Select an explicit terminal address.')
   }
   const call = backendCall(backend, session)
-  if (action === 'complete' || action === 'apply') return completeDraft(action, payload, backend)
   if (action === 'send' || action === 'attach' || action === 'preview') {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
         (payload.session !== undefined && payload.session !== session) ||
@@ -107,26 +71,17 @@ async function dispatchRequest(backend, { action, session, payload }) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  let failure = 'Could not complete the current slash token.'
+  let failure = 'Invalid or unavailable composer request file.'
   try {
     const { values, positionals } = parseArgs({ allowPositionals: true, options: {
       backend: { type: 'string' }, 'request-file': { type: 'string' }
     } })
-    if (positionals.length !== 1 || !values.backend || !isAbsolute(values.backend)) throw Error('An absolute --backend is required')
+    if (positionals.length !== 1 || positionals[0] !== 'request' || !values.backend || !isAbsolute(values.backend)) throw Error('Invalid bridge arguments.')
+    const request = await readRequest(values['request-file'])
     let result
-    if (positionals[0] === 'request') {
-      failure = 'Invalid or unavailable composer request file.'
-      const request = await readRequest(values['request-file'])
-      try { result = await dispatchRequest(values.backend, request) } catch (error) {
-        // Backend validation messages include recovery instructions for partly delivered sends.
-        failure = error.message
-        throw error
-      }
-    } else {
-      process.stdin.setEncoding('utf8')
-      let input = ''
-      for await (const chunk of process.stdin) input += chunk
-      result = await completeDraft(positionals[0], JSON.parse(input), values.backend)
+    try { result = await dispatchRequest(values.backend, request) } catch (error) {
+      failure = error.message
+      throw error
     }
     console.log(JSON.stringify(result))
   } catch {

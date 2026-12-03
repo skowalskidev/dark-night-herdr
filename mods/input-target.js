@@ -1,4 +1,4 @@
-// The active recipient for both inline frontend trials.
+// The active recipient for the inline message field.
 export function sourceAgent(all, focus, previous) {
   if (!focus) return null;
   const candidates = all.filter((a) => a.space === focus.space && a.tab === focus.tab);

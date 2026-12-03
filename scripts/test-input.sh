@@ -3,8 +3,8 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 python3 "$root/scripts/input/backend.test.py"
 python3 "$root/scripts/input/install.test.py"
-npm test --prefix "$root/scripts/input"
-node --test "$root/mods/pi-input/main.test.mjs" "$root/mods/native-input/main.test.mjs"
+node --test "$root"/scripts/input/*.test.mjs
+node --test "$root/mods/dark-night-input/main.test.mjs"
 if [ "${1:-}" = --native ]; then
   scratch="$(mktemp -d)"
   trap 'rm -rf "$scratch"' EXIT

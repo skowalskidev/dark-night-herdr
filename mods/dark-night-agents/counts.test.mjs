@@ -51,7 +51,7 @@ test("sidebar helpers each have one implementation across the mod sources", () =
     const owners = sources.filter(path => new RegExp(`(?:function|const|let)\\s+${name}\\b`).test(readFileSync(path, "utf8")));
     assert.equal(owners.length, 1, name);
   }
-  for (const mod of ["simon-agents", "simon-spaces"]) {
+  for (const mod of ["dark-night-agents", "dark-night-spaces"]) {
     const source = readFileSync(join(mods, mod, "main.js"), "utf8");
     assert.doesNotMatch(source, /(?:address|addr)\.(?:split|includes|indexOf)\(["']\/["']\)|child\(String\((?:subs|g\.members)\.length\)\)|roles\.find(?:Index)?\(/);
     for (const helper of ["roles.js", "sidebar.js"]) {

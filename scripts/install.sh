@@ -10,8 +10,8 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 H="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 mode="${1:-install}"
 case "$mode" in
-  --input-trial) exec python3 "$root/scripts/input/install.py" install --app-home "$H" ;;
-  --check-input-trial) exec python3 "$root/scripts/input/install.py" check --app-home "$H" ;;
+  install|--check|--no-select) ;;
+  *) echo "Usage: scripts/install.sh [--check|--no-select]" >&2; exit 2 ;;
 esac
 stamp="$(date +%Y%m%d%H%M%S)"
 drift=0 changed=0
@@ -36,7 +36,7 @@ for pair in $LOOK_MODS; do
     drift=1
     if [ "$mode" = --check ]; then say "missing: $mod"; continue; fi
     command -v herdr-app >/dev/null && herdr-app do mod.clone "{\"name\":\"$from\",\"as\":\"$to\"}" >/dev/null 2>&1 \
-      || { say "could not clone Herdr's $from mod: open Herdr and run this again"; continue; }
+      || { say "could not clone Herdr's $from mod: open Herdr and run this again"; exit 1; }
     place_helpers "$mod"
     patch -s -p1 -d "$mod" < "$root/mods/$to.patch"; changed=1; say "cloned $from as $to and applied its patch"
   elif ! patch --dry-run -R -s -f -p1 -d "$mod" < "$root/mods/$to.patch" >/dev/null 2>&1; then
@@ -46,7 +46,7 @@ for pair in $LOOK_MODS; do
     mv "$mod" "$mod.bak.$stamp"
     herdr-app do mod.clone "{\"name\":\"$from\",\"as\":\"$to\"}" >/dev/null 2>&1 \
       && place_helpers "$mod" && patch -s -p1 -d "$mod" < "$root/mods/$to.patch" && changed=1 && say "replaced $mod (old one in $mod.bak.$stamp)" \
-      || say "could not re-clone $from: open Herdr and run this again"
+      || { say "could not re-clone $from: open Herdr and run this again"; exit 1; }
   else
     place_helpers "$mod"
   fi
@@ -73,9 +73,14 @@ if [ "$roles_set" = False ] && [ ! -e "$H/agent-roles.json" ]; then
   [ "$mode" = --check ] && say "missing: $H/agent-roles.json" || { cp "$root/agent-roles.example.json" "$H/agent-roles.json"; changed=1; say "installed $H/agent-roles.json (edit the space names to yours)"; }
 fi
 
-if [ "$mode" = --check ]; then exit "$drift"; fi
-if [ "$changed" = 1 ] && command -v herdr-app >/dev/null && herdr-app status >/dev/null 2>&1; then
-  herdr-app do layout.switch '{"name":"simon"}' >/dev/null && herdr-app do app.theme '{"name":"dark-night"}' >/dev/null \
-    && say "showing the simon layout with dark-night"
+if [ "$mode" = --check ]; then
+  python3 "$root/scripts/input/install.py" check --app-home "$H" >/dev/null || drift=1
+  exit "$drift"
+fi
+input_state="$(python3 "$root/scripts/input/install.py" install --app-home "$H")"
+[ "$input_state" != updated ] || changed=1
+if [ "$mode" != --no-select ] && [ "$changed" = 1 ] && command -v herdr-app >/dev/null && herdr-app status >/dev/null 2>&1; then
+  herdr-app do layout.switch '{"name":"dark-night"}' >/dev/null && herdr-app do app.theme '{"name":"dark-night"}' >/dev/null \
+    && say "showing Dark Night"
 fi
 say "done"

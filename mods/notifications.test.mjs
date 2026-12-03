@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
 const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
-assert.equal(JSON.parse(read("layouts/simon.json")).toast, "toast");
-assert.equal(existsSync(new URL("./simon-toast", import.meta.url)), false);
-assert.equal(existsSync(new URL("./simon-toast.patch", import.meta.url)), false);
+assert.equal(JSON.parse(read("layouts/dark-night.json")).toast, "toast");
+assert.equal(existsSync(new URL("./dark-night-toast", import.meta.url)), false);
+assert.equal(existsSync(new URL("./dark-night-toast.patch", import.meta.url)), false);
 assert.doesNotMatch(read("scripts/look.sh"), /toast:|sounds\//);
-assert.doesNotMatch(read("mods/simon-agents/main.js"), /playSound|PING_SOUND|this[.]ping[(]/);
+assert.doesNotMatch(read("mods/dark-night-agents/main.js"), /playSound|PING_SOUND|this[.]ping[(]/);
 assert.doesNotMatch(read("mods/roles.js"), /export function (?:pings|pingFor)/);
 assert.equal(JSON.parse(read("extras/settings.json")).sounds, undefined);
-assert.match(read("mods/simon-agents/main.js"), /roleFor, followRoles/);
+assert.match(read("mods/dark-night-agents/main.js"), /roleFor, followRoles/);
 console.log("notifications.test: stock renderer and sounds, role styling retained");

@@ -269,7 +269,7 @@ print(json.dumps(dict(attachments=[dict(path=str(source),thumbnail=str(dest),pre
         self.assertEqual(Path(image["preview"]), Path(image["thumbnail"]).with_name("expanded.png"))
         for key in ("thumbnail","preview"):
             asset = Path(image[key + "_asset"])
-            self.assertEqual(asset.parent, Path("data/native-input-previews/t1"))
+            self.assertEqual(asset.parent, Path("data/dark-night-previews/t1"))
             self.assertEqual((app_home / asset).resolve(), Path(image[key]))
             self.assertEqual(stat.S_IMODE((app_home / asset.parent).stat().st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(data.stat().st_mode), 0o750)

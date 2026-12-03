@@ -36,9 +36,9 @@ test("selected styling cannot be replaced by hover and row geometry stays stable
 });
 
 test("all full and compact agent/space row sites use the shared selection owner",()=>{
-  for (const file of ["simon-agents/main.js","simon-spaces/main.js"]) {
+  for (const file of ["dark-night-agents/main.js","dark-night-spaces/main.js"]) {
     const source=readFileSync(new URL(file,import.meta.url),"utf8");
-    assert.equal((source.match(/styleRow\(el, t,/g)||[]).length,file.startsWith("simon-agents")?3:2,file);
+    assert.equal((source.match(/styleRow\(el, t,/g)||[]).length,file.startsWith("dark-night-agents")?3:2,file);
     assert.ok(!source.includes("bg(t.selected)"),file);
   }
 });

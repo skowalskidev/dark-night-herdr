@@ -212,7 +212,7 @@ test("thumbnail metadata is fetched once per path and never changes the submitte
     if (action !== "preview") return send(action,target,payload);
     reads++;
     assert.equal(payload.attachments[0],original.path);
-    return {attachments:[{...original,thumbnail:"/fixture/owned/previews/small.png",thumbnail_asset:"data/native-input-previews/t1/small.png",preview_asset:"data/native-input-previews/t1/large.png",width:256,height:128}]};
+    return {attachments:[{...original,thumbnail:"/fixture/owned/previews/small.png",thumbnail_asset:"data/dark-night-previews/t1/small.png",preview_asset:"data/dark-night-previews/t1/large.png",width:256,height:128}]};
   };
   f.app.loadPreviews(); f.app.loadPreviews(); await wait();
   f.app.loadPreviews(); await wait();
@@ -275,12 +275,12 @@ test("image preview and remove controls use the native element API and private n
     HoverCard:{new:()=>element("hover")},window:{bounds:()=>({width:1200,height:800})}});
   vm.runInContext(code+"\nglobalThis.Inline=InlineInput;",context);
   const app=new context.Inline(), original="/fixture/owned/original.jpg";
-  Object.assign(app,{target:"t1",previews:new Map([[original,{thumbnail:"/fixture/owned/previews/small.png",preview:"/fixture/owned/previews/large.png",thumbnail_asset:"data/native-input-previews/t1/small.png",preview_asset:"data/native-input-previews/t1/large.png",width:256,height:128}]])});
+  Object.assign(app,{target:"t1",previews:new Map([[original,{thumbnail:"/fixture/owned/previews/small.png",preview:"/fixture/owned/previews/large.png",thumbnail_asset:"data/dark-night-previews/t1/small.png",preview_asset:"data/dark-night-previews/t1/large.png",width:256,height:128}]])});
   let removed, opened;
   app.openImage=(target,path)=>{opened={target,path};};
   app.removeAttachment=(target,path)=>{removed={target,path};};
   app.attachment({path:original,name:"original.jpg"},{raised:"#222",popover:"#111"},1);
-  assert.deepEqual(nodes.filter(n=>n.kind==="image").map(n=>n.path),["data/native-input-previews/t1/small.png","data/native-input-previews/t1/large.png"]);
+  assert.deepEqual(nodes.filter(n=>n.kind==="image").map(n=>n.path),["data/dark-night-previews/t1/small.png","data/dark-night-previews/t1/large.png"]);
   const small=nodes.find(n=>n.kind==="image");
   assert.equal(small.wValue,64); assert.equal(small.hValue,32); assert.equal(small.roundedValue,4);
   const button=nodes.find(n=>n.kind==="button"&&n.key.startsWith("remove-"));
