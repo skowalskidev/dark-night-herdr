@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Exercise the composer's public adapter protocol in an isolated personal home."""
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ADAPTER = Path(__file__).with_name("backend.py")
+PNG = b"\x89PNG\r\n\x1a\n" + b"fixture"
+
+
+class ComposerTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+        self.hc = self.home / "fake-hc"
+        self.log = self.home / "calls"
+        self.hc.write_text("""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+with open(os.environ['HC_LOG'], 'a') as f:
+    print(json.dumps(args), file=f)
+action = args[0]
+if action == 'get':
+    name = os.environ.get('HC_FOREGROUND', 'example')
+    print(json.dumps(dict(address=args[-1].split('/')[-1], state='live',
+                          status=dict(app=os.environ.get('HC_APP','example'), state='idle'),
+                          foreground=dict(name=name, argv=json.loads(os.environ.get('HC_ARGV',json.dumps([name])))))))
+elif action == 'put':
+    print(json.dumps(dict(path='/remote/copied.png', bytes=Path(args[-1]).stat().st_size)))
+elif action == 'send':
+    print('{"turn":1}')
+sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
+""")
+        self.hc.chmod(0o700)
+        self.env = dict(os.environ, HERDR_HC=str(self.hc), HC_LOG=str(self.log))
+        self.src = self.home / "pasted image.png"
+        self.src.write_bytes(PNG)
+
+    def call(self, action, *args, data=None, fail=False):
+        argv = [sys.executable, str(ADAPTER), action, "--home", str(self.home), *args]
+        if data is not None:
+            argv.append("--input-json")
+        proc = subprocess.run(argv, env=self.env, input=json.dumps(data), capture_output=True, text=True)
+        self.assertEqual(proc.returncode, int(fail), (proc.stdout, proc.stderr))
+        self.assertFalse(proc.stderr)
+        return json.loads(proc.stdout)
+
+    def calls(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+
+    def skill(self, folder, name, desc):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "SKILL.md").write_text(f"---\nname: {name}\ndescription: >\n  {desc}\n---\nbody")
+
+    def test_explicit_home_isolates_global_xdg_state(self):
+        xdg = self.home / "xdg"
+        self.env["XDG_STATE_HOME"] = str(xdg)
+        self.call("history","--session","t1")
+        self.assertFalse(xdg.exists())
+        proc = subprocess.run([sys.executable,str(ADAPTER),"capture-folder","--session","t1"],
+                              env=self.env,check=True,capture_output=True,text=True)
+        folder = Path(json.loads(proc.stdout)["destination"])
+        self.assertEqual(folder.parent,xdg / "dark-night-herdr/input/t1")
+
+    def test_active_target_and_native_capture_folder(self):
+        app = self.home / "fake-app"
+        app.write_text("#!/usr/bin/env python3\nimport sys\nassert sys.argv[1:] == ['status']\n"
+                       "print('{\"agent\":\"fixture/t7\"}')\n")
+        app.chmod(0o700)
+        self.env["HERDR_APP"] = str(app)
+        self.assertEqual(self.call("target"), {"target": "fixture/t7"})
+        self.assertEqual(self.calls(), [["get","--json","fixture/t7"]])
+        self.env["HC_FOREGROUND"] = "zsh"
+        self.call("target",fail=True)
+        folder = Path(self.call("capture-folder","--session","fixture/t7")["destination"])
+        self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+        self.assertTrue(folder.is_relative_to(self.home / ".local/state/dark-night-herdr/input/fixture%2Ft7"))
+        self.assertFalse(any(a[0] == "send" for a in self.calls()))
+
+    def test_runtime_discovery(self):
+        root = self.home / ".agents/skills"
+        plugin = root / "arbitrary"
+        manifest = plugin / ".claude-plugin/plugin.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(json.dumps(dict(name="first", skills="./.special")))
+        self.skill(plugin / ".special/nested/example", "tool", "early description")
+        alias = self.home / ".claude/skills"
+        alias.mkdir(parents=True)
+        (alias / "alias").symlink_to(plugin / ".special/nested/example")
+        (plugin / "cycle").symlink_to(root)
+        self.skill(alias / "nested/personal", "personal", "plain")
+        rows = self.call("skills")["skills"]
+        self.assertEqual([r["name"] for r in rows], ["first:tool", "personal"])
+        new = root / "example-pack"
+        (new / ".codex-plugin").mkdir(parents=True)
+        (new / ".codex-plugin/plugin.json").write_text('{"name":"example-pack"}')
+        self.skill(new / "skills/new", "new", "added live")
+        self.skill(plugin / ".special/nested/example", "tool", "changed live")
+        rows = self.call("skills")["skills"]
+        self.assertEqual({r["name"]:r["description"] for r in rows},
+                         {"first:tool":"changed live", "personal":"plain", "example-pack:new":"added live"})
+
+    def test_capture_and_history(self):
+        item, = self.call("attach", data=dict(session="t1", attachments=[str(self.src)]))["attachments"]
+        self.src.unlink()
+        path = Path(item["path"])
+        self.assertEqual(path.read_bytes(), PNG)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        for parent in path.parents:
+            self.assertEqual(stat.S_IMODE(parent.stat().st_mode), 0o700)
+            if parent.name == "input":
+                break
+        self.assertFalse(self.calls())
+        self.assertEqual(self.call("send", data=dict(session="t1", target="t1", text="-draft\nnext",
+                                                     attachments=[item])), {"sent":True})
+        self.assertEqual(self.calls()[-1], ["send","--json","--","t1","-draft\nnext\n" + str(path)])
+        entry, = self.call("history","--session","t1")["history"]
+        self.assertEqual(entry["attachments"], [item])
+        self.assertEqual(entry["text"], "-draft\nnext")
+        self.assertEqual(self.call("history","--session","t2"), {"history":[]})
+        self.assertEqual(stat.S_IMODE((self.home/".local/state/dark-night-herdr/input/t1/history.json").stat().st_mode),0o600)
+
+    def test_history_cap_and_session_isolation(self):
+        self.call("history", "--session", "t1")
+        history = self.home / ".local/state/dark-night-herdr/input/t1/history.json"
+        history.write_text(json.dumps([dict(text=str(n), attachments=[], target="t1") for n in range(100)]))
+        self.call("send", data=dict(target="t1",session="t1",text="latest"))
+        entries = self.call("history","--session","t1")["history"]
+        self.assertEqual([len(entries),entries[0]["text"],entries[-1]["text"]],[100,"1","latest"])
+        item, = self.call("attach","--session","t1/t2",str(self.src))["attachments"]
+        before = self.calls()
+        self.call("send",data=dict(session="t1",target="t1",text="draft",attachments=[item]),fail=True)
+        self.assertEqual(self.calls(), before)
+
+    def test_invalid_submits_never_send(self):
+        for data in [dict(text=" ",target="t1"), dict(text="\x1b[A",target="t1"),
+                     dict(text="hi",target="t2"), dict(text="hi",target="t1",attachments=[str(self.src)])]:
+            self.call("send", data=dict(session="t1", **data), fail=True)
+        self.assertFalse(self.calls())
+        for process in ("zsh","vim"):
+            self.env["HC_FOREGROUND"] = process
+            self.call("send","--session","t1","--target","t1","--text","draft",fail=True)
+        self.assertEqual([a[0] for a in self.calls()],["get","get"])
+
+    def test_version_named_agent_and_shell_guard(self):
+        launcher = str(self.home / ".local/share/claude/versions/2.1.335")
+        self.env.update(HC_FOREGROUND="2.1.335", HC_APP="claude-code", HC_ARGV=json.dumps([launcher]))
+        payload = dict(target="t1", session="t1", text="draft")
+        self.assertTrue(self.call("send", data=payload)["sent"])
+        self.env.update(HC_FOREGROUND="zsh", HC_ARGV=json.dumps(["zsh", launcher]))
+        self.call("send", data=payload, fail=True)
+        self.assertEqual([c[0] for c in self.calls()], ["get","send","get"])
+
+    def test_paste_and_submit_indented_multiline_text(self):
+        text = "if ok:\r\n\tfirst()\r\tsecond()"
+        normalized = "if ok:\n\tfirst()\n\tsecond()"
+        helper = self.home / "clipboard"
+        helper.write_text("#!/usr/bin/env python3\nprint(" + repr(json.dumps(dict(text=text))) + ")\n")
+        helper.chmod(0o700)
+        self.env["HERDR_CLIPBOARD"] = str(helper)
+        self.assertEqual(self.call("paste", "--session", "t1")["text"], normalized)
+        self.call("send", data=dict(target="t1", session="t1", text=text))
+        self.assertEqual(self.calls()[-1][-1], normalized)
+        self.assertEqual(self.call("history","--session","t1")["history"][0]["text"], normalized)
+
+    def test_remote_and_failed_send(self):
+        target = "fixture/t1"
+        item, = self.call("attach","--session",target,str(self.src))["attachments"]
+        data = dict(target=target,session=target,text="hello",attachments=[item])
+        self.env["HC_FAIL"] = "put"
+        self.call("send",data=data,fail=True)
+        self.assertEqual([a[0] for a in self.calls()],["get","put"])
+        self.env["HC_FAIL"] = "send"
+        self.call("send",data=data,fail=True)
+        self.assertEqual(self.calls()[-1], ["send","--json","--",target,"hello\n/remote/copied.png"])
+        self.assertEqual(len([a for a in self.calls() if a[0]=="send"]),1)
+        self.assertEqual(self.call("history","--session",target), {"history":[]})
+
+    def test_clipboard_failure_and_timeout_preserve_existing_image(self):
+        item, = self.call("attach","--session","t7",str(self.src))["attachments"]
+        helper = self.home / "clipboard"
+        helper.write_text("#!/usr/bin/env python3\nimport json,sys\n"
+                          "print(json.dumps({'error':'Cannot read photo.png. Copy the image again.'}))\n"
+                          "sys.exit(1)\n")
+        helper.chmod(0o700)
+        self.env["HERDR_CLIPBOARD"] = str(helper)
+        self.assertEqual(self.call("paste","--session","t7",fail=True)["error"],
+                         "Cannot read photo.png. Copy the image again.")
+        helper.write_text("#!/usr/bin/env python3\nimport time\ntime.sleep(30)\n")
+        self.assertIn("15 seconds", self.call("paste","--session","t7",fail=True)["error"])
+        self.assertEqual(Path(item["path"]).read_bytes(), PNG)
+        self.assertFalse(self.calls())
+
+    def test_paste_adapter_only(self):
+        helper = self.home / "clipboard"
+        helper.write_text("""#!/usr/bin/env python3
+import sys,json
+from pathlib import Path
+assert sys.argv[1] == '--destination'
+p = Path(sys.argv[2])/'paste.png'
+p.write_bytes(bytes.fromhex('89504e470d0a1a0a'))
+print(json.dumps(dict(attachments=[dict(path=str(p),name=p.name)])))
+""")
+        helper.chmod(0o700)
+        self.env["HERDR_CLIPBOARD"]=str(helper)
+        result = self.call("paste","--session","t7")
+        self.assertTrue(Path(result["attachments"][0]["path"]).exists())
+        self.assertFalse(self.calls())
+
+
+if __name__ == "__main__":
+    unittest.main()

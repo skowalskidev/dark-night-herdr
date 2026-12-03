@@ -84,3 +84,47 @@ The sounds in `sounds/herdr-*.mp3` are Herdr's own (herdr-app `assets/sounds`, A
 ## License
 
 [MIT](LICENSE)
+
+## Input trial
+
+The local trial offers two inputs with one core: an unmodified Pi TUI editor below the terminal,
+and an on-demand native macOS NSTextView window. Both discover installed skills at runtime,
+match words anywhere in names or descriptions, retain history and copy images to private storage.
+No model, global package, login item or clipboard watcher is added.
+
+Install both from the repository root while Herdr is open:
+
+```sh
+bash scripts/install.sh --input-trial
+```
+
+Expect `dark-night: done` and a `dark-night-input` layout beneath the terminal. This opt-in step
+installs the locked MIT Pi-TUI 1.8.0 dependency locally and builds the two Swift executables using
+Xcode Command Line Tools. Node 22.19 or newer is required. Regular theme installation is unchanged.
+
+- **Pi pane:** click **Focus input** or press Cmd+Shift+I.
+- **Native window:** click **Native input**, press Cmd+Shift+J, or run `python3 scripts/input/install.py native`.
+- **Verify installation:** run `bash scripts/install.sh --check-input-trial`. Expect exit 0.
+
+In each input, Enter selects an open completion or sends the draft, Shift+Enter adds a newline,
+and Up/Down recalls history at the draft boundary. The native window offers **Keep on top** and
+**Use selected terminal**. Each nonempty draft stays with its displayed recipient.
+
+Try the same three steps in both inputs:
+
+1. Type `please /verify`, then accept a skill. Expect the earlier text to remain.
+2. Type `/full` and accept another skill. Expect both completed references in the draft.
+3. Copy a screenshot on an iPhone, then paste into the input. Expect an image chip before sending.
+
+Images are stored under `${XDG_STATE_HOME:-~/.local/state}/dark-night-herdr/input/` with directories
+0700 and files 0600. They remain readable through later pastes and history. A normal image file can
+also be dropped. The native window receives promised-file drops through AppKit; the terminal helper
+supports paste-compatible promises and explains when a source only offers a native drag promise.
+Only the user answers a macOS privacy prompt. No Full Disk Access is requested.
+
+The physical iPhone paste and an external application's promised-file drag remain manual checks;
+named-pasteboard fixtures do not prove those device-to-device results. The backend checks agent
+identity immediately before submitting; the terminal API has no atomic identity-check-and-send call.
+After choosing a frontend, remove the other frontend and its code.
+
+[Input implementation and checks](scripts/input/README.md).
