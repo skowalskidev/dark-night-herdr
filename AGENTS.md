@@ -1,8 +1,7 @@
 # Install Dark Night for Herdr (instructions for coding agents)
 
 You are installing the Dark Night look into the person's [Herdr](https://herdr.dev) app: the theme, the
-`simon` layout and its font, sidebar mods (role marks, a Team section and remote tags). Notifications and sounds remain Herdr defaults. Every step is safe to run twice: `scripts/install.sh` leaves a file that
-is already right alone and saves one that differs as `<file>.bak.<time>` before replacing it. Tell the
+`dark-night` layout and its font, sidebar mods (role marks, a Team section and remote tags), and an inline message field. Notifications and sounds remain Herdr defaults. Every step is safe to run twice: `scripts/install.sh` leaves matching files alone and backs up changed theme, layout and sidebar files. Tell the
 person what changed.
 
 ## 1. Check Herdr
@@ -12,25 +11,27 @@ HERDR_HOME="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 ls "$HERDR_HOME/settings.json" && herdr-app status >/dev/null && echo running
 ```
 
-Expect the path, then `running`. No folder: tell the person to install Herdr from https://herdr.dev and
+Expect the path, then `running`. If the folder is missing, tell the person to install Herdr from https://herdr.dev and
 open it once, then stop. Not running: ask them to open Herdr (the mods are cloned through it).
 
-## 2. Get the repo
+## 2. Open the checkout
 
 ```sh
-git clone https://github.com/skowalskidev/dark-night-herdr.git ~/dev/dark-night-herdr 2>/dev/null \
-  || git -C ~/dev/dark-night-herdr pull --ff-only
+git rev-parse --show-toplevel
+node --version
+xcrun --find swiftc
 ```
 
-Ask first if the person keeps repos somewhere other than `~/dev`.
+Run the remaining commands from the Dark Night repository root on macOS. The native input uses
+Node.js 22.19 or newer, Python 3 and Xcode Command Line Tools.
 
 ## 3. Install
 
 ```sh
-bash ~/dev/dark-night-herdr/scripts/install.sh
+bash scripts/install.sh
 ```
 
-Expect a line per file it installed and `dark-night: done`. It also switches Herdr to the `simon`
+Expect a line per file it installed and `dark-night: done`. It also switches Herdr to the `dark-night`
 layout with the `dark-night` theme.
 
 ## 4. Name the role spaces
@@ -46,7 +47,7 @@ Use shared selection styles for all full and compact agent/space rows, with a co
 ## 5. Verify
 
 ```sh
-bash ~/dev/dark-night-herdr/scripts/install.sh --check; echo "exit $?"
+bash scripts/install.sh --check; echo "exit $?"
 herdr-app status | grep '"errors"'
 ```
 
@@ -55,14 +56,11 @@ Expect `exit 0` and `"errors": []`. Report the files installed, any `.bak` files
 ## Uninstall
 
 1. In Herdr's Settings, pick another layout and theme.
-2. Remove `mods/simon-spaces`, `mods/simon-agents`, `layouts/simon.json`,
-   `themes/dark-night.json` and `agent-roles.json` from `$HERDR_HOME`.
+2. Remove `mods/dark-night-spaces`, `mods/dark-night-agents`, `layouts/dark-night.json`,
+   `mods/dark-night-input` and `themes/dark-night.json` from `$HERDR_HOME`. Preserve any personal roles and attachment history.
 3. Copy the newest `settings.json.bak.*` back over `settings.json`.
 
-## Optional input trial
+## Inline input
 
-For the explicitly requested two-input trial, run `bash scripts/install.sh --input-trial` after
-Herdr is open. It adds a Pi editor pane and a docked GPUI textarea with one shared discovery,
-matching, attachment and send core. Check it with `bash scripts/install.sh --check-input-trial`.
-Read `scripts/input/README.md` for the tests, controls, private state and manual paste check.
-Keep trial changes on a local branch until the user selects a frontend; do not push by default.
+The installer includes the `dark-night-input` mod, private request bridge and local clipboard/font helpers.
+Press Cmd+Shift+J to focus the field. See [input checks](scripts/input/README.md).

@@ -53,32 +53,32 @@ pastels (rose `#dc8c95`, sage `#a6bd91`, sand `#d8be87`, steel `#96b2d7`, lilac 
   blocked or done and `·` otherwise.
 - **Team never moves.** The two role agents stay in Team whether working, done or blocked; everyone else
   moves between Needs you, Done, Working and Idle as their status changes.
-- **Sounds and toasts.** Use the shipped `toast` mod and bundled notification sounds. No role filtering or custom playback.
+- **Sounds and toasts.** Use the shipped `toast` mod and bundled notification sounds. All role agents use the same notification behavior.
 - **Roles are read live.** Editing `agent-roles.json` (or the file `settings.json`'s `agent_roles`
   names) moves the crown, eye and Team section within a second; deleting it clears them.
 - **Clicks and keys** are Herdr's own: a space row selects it, an agent row focuses its pane, hovering an
   agent row swaps its time for a pin button, a section header folds it, the icon by `Agents` opens the sort
-  menu (Priority or Grouped by space). No keys are added or changed.
+  menu (Priority or Grouped by space). Cmd+Shift+J focuses the inline message field. Cmd+V pastes into the Dark Night field.
 
 ## Built from
 
-- **`layouts/simon.json`**, a `layout.clone` of the shipped `main` (0.1.18). Root `row` with
+- **`layouts/dark-night.json`**, a `layout.clone` of the shipped `main` (0.1.18). Root `row` with
   `background: canvas`, `titlebar: none`, `traffic_lights: [12, 16]`, `terminal_padding: [14, 12]`,
   `divider: {width 1, color border}`, `font: JetBrains Mono`, `font_size: 13`, `font_weight: 500`,
   `terminal_line_height: 1.2`, `toast: toast`.
   - `sidebar` column, `{px: 268}`, `min 44`, `max 480`, `background: chrome`, `resizable: false`:
     `brand` (`workspace-chrome`, 46px, `window_drag`), `sidebar-lists` column of `agents`
-    (`simon-agents`, weight 1, min 90) and `spaces` (`simon-spaces`, weight 1, min 90), `sidebar-footer`
+    (`dark-night-agents`, weight 1, min 90) and `spaces` (`dark-night-spaces`, weight 1, min 90), `sidebar-footer`
     (`workspace-chrome` with props `{footer: true}`, 69px).
   - `work` column, `resizable: false`: `tabs` (`tabs`, 42px, `window_drag`); `work-body` row
     (padding 8, gap 8) of `main` (`tab: active`, pane frames: header `pane` mod, height 30, top,
     `reveal: always`; `background: background`; border 1 `border`; focus 1 `accent`; radius 10; gap 8;
     `lone: true`) and `panel` column (368px, min 280, max 900, `hidden`) holding a `stack` of `files`
     and `changes`, `active: files`; `status` (`workspace-status`, 28px).
-- **`mods/simon-spaces/`**, `mod.clone` of `spaces`: role colour and icon on the role spaces' names,
+- **`mods/dark-night-spaces/`**, `mod.clone` of `spaces`: role colour and icon on the role spaces' names,
   `muted` worktree names, a `remote`-tinted cloud on remote machine headers and space rows, machine
   names in `remote`. Runs `git` and `hc machine ls` (as the shipped mod does).
-- **`mods/simon-agents/`**, `mod.clone` of `agents`: the Team section first in the order handed to
+- **`mods/dark-night-agents/`**, `mod.clone` of `agents`: the Team section first in the order handed to
   `setAgentOrder`, role colour and icon on Team rows and role space headers, the cloud and machine tag on
   every remote row (sub-agents too). Expanded and folded parent rows split their live descendants by local monitor and cloud. Section counts keep their existing membership. Both also show a blocked-worker count including descendants, with overlapping addresses counted once.
 - **`roles.js`**, one copy in each mod folder: finds the roles file (`settings.json` `agent_roles`, `~/`
@@ -86,6 +86,7 @@ pastels (rose `#dc8c95`, sage `#a6bd91`, sand `#d8be87`, steel `#96b2d7`, lilac 
   `{"roles": [{"role": "orchestrator", "space": "Orchestrator"}, {"role": "reviewer", "space": "Reviewer"}]}`
   and follows it with `watchFolder`. Uses `readTextFile`, `home`, `appHome`, `watchFolder`, `agents`,
   `terminals` (a terminal with a `parent` is a sub-agent).
+- **`mods/dark-night-input/`** sits below the active pane. It provides multiline editing, watched skill suggestions, image previews, per-recipient history and ordered submission.
 - **Shipped mods used as they are:** `workspace-chrome` (brand, footer, and its `monitor`, `branch`,
   `spinner`, `pin`, `chevron-right` icons), `tabs`, `pane`, `files`, `changes`, `workspace-status`.
 - **Theme** `themes/dark-night.json`, shown with `app.theme {"name": "dark-night"}` (light mode:
@@ -93,7 +94,7 @@ pastels (rose `#dc8c95`, sage `#a6bd91`, sand `#d8be87`, steel `#96b2d7`, lilac 
   read them as `t.remote`, `t[role]`.
 - **Settings keys:** `font`, `font_size`, `font_weight`, `font_ligatures: false`,
   `terminal_line_height`, no sound overrides.
-- **Art:** `mods/simon-spaces/cloud.svg`, `orchestrator.svg` (crown), `reviewer.svg` (eye), 24×24
+- **Art:** `mods/dark-night-spaces/cloud.svg`, `orchestrator.svg` (crown), `reviewer.svg` (eye), 24×24
   outlines, `stroke="currentColor"`, width 1.6, so `text_color` tints them.
 
 ## Watch out
@@ -106,15 +107,14 @@ pastels (rose `#dc8c95`, sage `#a6bd91`, sand `#d8be87`, steel `#96b2d7`, lilac 
 - Notifications belong to Herdr. The look adds no toast mod or sound playback.
 - A role is an exact space-name match (`Orchestrator`, not `orchestrator`). Sub-agents in a role space
   are workers.
-- `font_weight: 500` changes nothing visible: Herdr's bundled JetBrains Mono has one weight.
+- The native message field follows the active terminal’s font settings and device-pixel row and cell dimensions.
 - `mod.clone` refuses a folder that already exists: clone first, then add the icons.
 - Herdr's `hc` and `git` calls in the spaces mod run for real, even during `herdr-app check`.
 
 ## Done when
 
-1. Run `herdr-app check` on each installed mod folder (or a `cp -RL` staging copy of each source folder). Both print
-   `Check passed`.
-2. `herdr-app do layout.switch '{"name":"simon"}'` and `app.theme '{"name":"dark-night"}'` succeed and
+1. Run `herdr-app check` on each installed mod folder (or a `cp -RL` staging copy of each source folder). Expect `Check passed` for all three.
+2. `herdr-app do layout.switch '{"name":"dark-night"}'` and `app.theme '{"name":"dark-night"}'` succeed and
    `herdr-app status` shows `"errors": []`.
 3. `herdr-app shot` shows a 268px sidebar on `#040405`, black terminals in 10px-corner frames with a
    30px header, and the side panel closed.

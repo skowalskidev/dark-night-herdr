@@ -1,7 +1,6 @@
 # Dark Night
 
-A pure black look for [Herdr](https://herdr.dev) with soft pastel colours: the theme, plus the layout,
-sidebar mods that go with it. Notifications use Herdr’s stock renderer and sounds.
+A pure black look for [Herdr](https://herdr.dev) with soft pastel colours: the theme, plus a layout, sidebar mods and an inline message field. Notifications use Herdr’s stock renderer and sounds.
 
 ![Dark Night in Herdr: spaces, agents and a coding agent's pane](preview.png)
 
@@ -10,7 +9,7 @@ sidebar mods that go with it. Notifications use Herdr’s stock renderer and sou
 Paste this into Claude Code, Codex or any coding agent:
 
 ```text
-Install the Dark Night theme for Herdr from https://github.com/skowalskidev/dark-night-herdr. Follow its AGENTS.md.
+Install Dark Night for Herdr from this checkout. Follow AGENTS.md and verify the installation.
 ```
 
 The agent runs `scripts/install.sh`, asks which of your spaces are the Orchestrator and the Reviewer, and
@@ -21,9 +20,10 @@ checks the result. [AGENTS.md](AGENTS.md) has every step.
 | Part | Files | What it does |
 |---|---|---|
 | Theme | `themes/dark-night.json` | Black background, pastel ANSI colours, accents for remote spaces and agent roles |
-| Layout | `layouts/simon.json`, `extras/settings.json` | Herdr's main layout with agents above spaces, JetBrains Mono 13, weight 500, line height 1.2 |
-| Role marks | `mods/simon-spaces.patch`, `mods/simon-agents.patch`, `mods/roles.js`, `agent-roles.example.json` | The Orchestrator space gets a gold crown, the Reviewer a violet eye, and both sit in a **Team** section at the top of Agents whatever their status |
-| Remote tags | `mods/simon-spaces.patch`, `mods/simon-agents.patch` | Spaces and agents on another machine get a blue cloud and the machine name |
+| Layout | `layouts/dark-night.json`, `extras/settings.json` | Herdr's main layout with agents above spaces, JetBrains Mono 13, weight 500, line height 1.2 |
+| Inline input | `mods/dark-night-input/` | Press Cmd+Shift+J to focus the message field below the active terminal. Type a slash after whitespace to choose a skill. |
+| Role marks | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch`, `mods/roles.js`, `agent-roles.example.json` | The Orchestrator space gets a gold crown, the Reviewer a violet eye, and both sit in a **Team** section at the top of Agents whatever their status |
+| Remote tags | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch` | Spaces and agents on another machine get a blue cloud and the machine name |
 | Notifications | Herdr’s shipped `toast` mod and bundled sounds | Native notifications for agents, without custom filtering or replacement sound playback |
 
 The mods are patches over Herdr's shipped `spaces` and `agents` mods (Herdr's [mod API](https://herdr.dev)),
@@ -31,20 +31,19 @@ so Herdr updates keep arriving. Which spaces count as Orchestrator and Reviewer 
 `agent-roles.json` in Herdr's folder, or the file the `agent_roles` key in `settings.json` names.
 
 The repo is also a Herdr layout share (topic `herdr-layout`, listed at herdr.dev/layouts):
-`layouts/simon.json`, the whole mod folders in `mods/simon-*/`, [RECIPE.md](RECIPE.md) (the brief an agent
+`layouts/dark-night.json`, the whole mod folders in `mods/dark-night-*/`, [RECIPE.md](RECIPE.md) (the brief an agent
 builds the layout from with an empty folder) and `preview.png`. `scripts/capture.sh` keeps the mod folders
 in step with the patches.
 
 ## Install by hand
 
-1. Open Herdr, then run:
+1. Open Herdr on macOS. From this checkout, with Node.js 22.19 or newer, Python 3 and Xcode Command Line Tools available, run:
 
    ```sh
-   git clone https://github.com/skowalskidev/dark-night-herdr.git ~/dev/dark-night-herdr
-   bash ~/dev/dark-night-herdr/scripts/install.sh
+   bash scripts/install.sh
    ```
 
-   Expect `dark-night: done`. Anything it replaced is kept as `<file>.bak.<time>`.
+   Expect `dark-night: done`. Changed theme, layout and sidebar files are backed up before replacement.
 
 2. Edit `~/.config/herdr-app/agent-roles.json` so the two `space` names match your Orchestrator and Reviewer
    spaces. `bash scripts/install.sh --check` exits 0 when everything is in place.
@@ -71,7 +70,7 @@ scripts/screenshot.sh   # retake assets/preview.png (terminal colours)
 scripts/workspace.sh    # retake preview.png: installs from this repo into a throwaway window
 ```
 
-The author's config runs these whenever the live look changes and pushes the result. Both screenshot
+Both screenshot
 scripts use their own Herdr folder and hc session with stand-in programs, so an image never shows real
 work. `workspace.sh` also uses a stand-in home with neutral repos and worktrees, runs its stand-in agents as
 `claude` with hc-run children, and frames Herdr's own render in the window's macOS chrome
@@ -85,48 +84,13 @@ The installer removes only the old theme-owned silent sound paths; other alert p
 
 [MIT](LICENSE)
 
-## Input trial
+## Using the input
 
-The local trial offers two inputs below the terminal: the unmodified Pi TUI Editor and Herdr’s
-built-in GPUI textarea. Both use one runtime skill matcher, clipboard reader and delivery backend.
-The GPUI trial is a compact field in the same window. No separate composer window is opened.
+Press **Cmd+Shift+J** to focus the field. Type `please /verify` and choose an installed skill.
+**Enter** accepts an open suggestion. A separate Enter submits the draft to its pinned terminal.
+**Shift+Enter** adds a line. **Ctrl+P** and **Ctrl+N** browse the recipient’s history.
 
-Install from this repository after the theme is installed and Herdr is open:
-
-```sh
-bash scripts/install.sh --input-trial
-```
-
-Expect `Herdr inputs installed`. The input-only installer preserves the current theme and alerts.
-It installs the locked MIT Pi-TUI 1.8.0 dependency locally and compiles clipboard/font helpers with
-Xcode Command Line Tools. Node 22.19 or newer is required. No global package or login item is added.
-
-- **Pi:** Cmd+Shift+I selects the Pi layout and focuses its input.
-- **Inline GPUI:** Cmd+Shift+J selects the compact inline field. The **Native input** control also selects it.
-- **Check:** `bash scripts/install.sh --check-input-trial`. Expect exit 0.
-
-Enter accepts an open completion, then the next Enter sends. Shift+Enter adds a newline. Pi recalls history at the draft boundary.
-The GPUI field uses Ctrl+P/Ctrl+N, or Up/Down with an empty draft or while browsing history. Each draft and submitted snapshot stays with its recipient.
-Typing stays available while delivery is pending. An unconfirmed send restores the affected drafts
-for review and is never retried automatically. Herdr’s own draft/dialog guards still apply.
-
-Try both inputs:
-
-1. Type `please /verify`, then accept a skill. Expect earlier text to remain.
-2. Type ` /full` and accept another skill. Expect both completed references in the draft.
-3. Copy an iPhone screenshot and paste into the field. Expect an image chip before sending.
-
-Images persist under `${XDG_STATE_HOME:-~/.local/state}/dark-night-herdr/input/` with 0700 directories
-and 0600 files. Both inputs try image bytes, file URLs and paste-compatible promises, in that order.
-Normal image files can be dropped. An inaccessible file-only clipboard item still needs a readable
-representation from its source. Only the user answers a macOS privacy prompt; no Full Disk Access
-is requested. Physical Universal Clipboard and external promised-file drags remain manual checks.
-
-GPUI suggestions use a bounded scrolling popup anchored to the field. Herdr’s public API exposes no
-textarea caret rectangle, AppKit embedding or per-field ligature feature control. The GPUI trial
-uses the terminal family, weight and size, with a shared metric helper for row/cell dimensions.
-Its renderer may round fractional row heights to logical pixels. Pi inherits the terminal renderer.
-The current terminal API has no atomic identity-check-and-send operation.
-
-After choosing a frontend, remove the other frontend and its code.
-[Implementation and checks](scripts/input/README.md).
+Paste an image or drop a readable local file. Its thumbnail appears above the draft.
+Hover for a larger preview, click to open the original, or use × to remove the attachment.
+The next draft remains editable during delivery. If delivery is unconfirmed, the affected drafts
+return for review. [Input implementation and verification](scripts/input/README.md).
