@@ -26,8 +26,8 @@ checks the result. [AGENTS.md](AGENTS.md) has every step.
 | Remote tags | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch` | Spaces and agents on another machine get a blue cloud and the machine name |
 | Notifications | Herdr’s shipped `toast` mod and bundled sounds | Native notifications for agents, without custom filtering or replacement sound playback |
 
-The mods are patches over Herdr's shipped `spaces` and `agents` mods (Herdr's [mod API](https://herdr.dev)),
-so Herdr updates keep arriving. Which spaces count as Orchestrator and Reviewer comes from
+The sidebar mods start from Herdr's shipped `spaces` and `agents` mods ([mod API](https://herdr.dev)).
+The repo tracks their complete files and patches; the installer uses the checkout's exact versions. Which spaces count as Orchestrator and Reviewer comes from
 `agent-roles.json` in Herdr's folder, or the file the `agent_roles` key in `settings.json` names.
 
 The repo is also a Herdr layout share (topic `herdr-layout`, listed at herdr.dev/layouts):
@@ -48,7 +48,7 @@ in step with the patches.
 2. Edit `~/.config/herdr-app/agent-roles.json` so the two `space` names match your Orchestrator and Reviewer
    spaces. `bash scripts/install.sh --check` exits 0 when everything is in place.
 
-Only the colours? Copy `themes/dark-night.json` into `~/.config/herdr-app/themes/` and pick **dark-night**
+Only the colours? Copy `themes/dark-night.json` into `~/.config/herdr-app/themes/` and pick **Dark Night**
 in Settings.
 
 ![Dark Night terminal colours](assets/preview.png)
@@ -90,7 +90,7 @@ Press **Cmd+Shift+J** to focus the field. Type `please /verify` and choose an in
 **Enter** accepts an open suggestion. A separate Enter submits the draft to its pinned terminal.
 **Shift+Enter** adds a line. **Ctrl+P** and **Ctrl+N** browse the recipient’s history.
 
-Paste an image or drop a readable local file. Its thumbnail appears above the draft.
+Paste an image or drop a readable local file. Its thumbnail appears alongside the draft.
 Hover for a larger preview, click to open the original, or use × to remove the attachment.
 The next draft remains editable during delivery. If delivery is unconfirmed, the affected drafts
 return for review. [Input implementation and verification](scripts/input/README.md).
