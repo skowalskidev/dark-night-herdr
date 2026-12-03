@@ -1,8 +1,9 @@
-import { View, div } from "gpui-kit";
-import { Textarea, TextareaState, Popup, VirtualListScrollHandle, v_virtual_list, h_flex, v_flex } from "gpui-base";
-import { agents, checking, exec, focused, nextCommand, props, run, settings, theme, writeTextFile } from "herdr";
+import { View, div, image } from "gpui-kit";
+import { Textarea, TextareaState, Popup, Popover, Button, VirtualListScrollHandle, v_virtual_list, h_flex, v_flex } from "gpui-base";
+import { agents, checking, exec, focused, nextCommand, props, run, settings, theme, watchFolder, writeTextFile } from "herdr";
 import { sourceAgent } from "./input-target.js";
 import { createDelivery, recoveryDraft } from "./input-delivery.js";
+import { createSkillIndex } from "./skill-index.js";
 
 const fieldContext = "HerdrInlineMessage";
 const menuContext = "HerdrInlineChoices";
@@ -31,6 +32,12 @@ export function makeRequest(root, node = "node") {
   };
 }
 
+export function imageSize(item, maxWidth, maxHeight) {
+  if (!(item?.width > 0 && item?.height > 0)) return { width: maxWidth, height: maxHeight };
+  const scale = Math.min(maxWidth / item.width, maxHeight / item.height);
+  return { width: Math.max(1, item.width * scale), height: Math.max(1, item.height * scale) };
+}
+
 export default class InlineInput extends View {
   init(_props, cx) {
     this.cx = cx;
@@ -46,6 +53,28 @@ export default class InlineInput extends View {
     this.lookup = "";
     this.fieldFocused = false;
     this.request = makeRequest(props()?.root, props()?.node);
+    this.previews = new Map();
+    this.index = createSkillIndex({
+      load: () => this.request("skills", this.target),
+      watch: (directory, dirty) => {
+        let active = true, pending;
+        cx.spawn(async () => {
+          while (active) {
+            try { pending = watchFolder(directory); await pending; }
+            catch { if (active) await cx.sleep(30000); }
+            if (active) { dirty(); await cx.sleep(250); }
+          }
+        });
+        return () => { active = false; pending?.cancel(); };
+      },
+      fallback: refresh => {
+        let active = true;
+        cx.spawn(async () => { while (active) { await cx.sleep(60000); if (active) refresh(); } });
+        return () => { active = false; };
+      },
+      onChange: () => { this.lookup = ""; if (this.fieldFocused) this.complete(); else this.dismiss(); cx.notify(); },
+      onError: error => { if (this.target) this.notice(this.target, error.message); }
+    });
     this.field.on("change", () => this.changed());
     this.menuScroll = VirtualListScrollHandle.new();
     this.field.on("focus", () => { this.fieldFocused = true; this.lookup = ""; this.poll(); });
@@ -61,6 +90,7 @@ export default class InlineInput extends View {
       binding("up", "previous", historyContext), binding("down", "next", historyContext)
     ]);
     if (checking()) return;
+    void this.index.start();
     this.poll();
     this.field.focus();
     cx.timer.after(600, () => this.field.focus());
@@ -111,6 +141,7 @@ export default class InlineInput extends View {
     }
     if (this.fieldFocused && this.target) this.complete();
     this.refreshMetrics();
+    this.loadPreviews();
     this.fitFooter();
   }
 
@@ -156,38 +187,23 @@ export default class InlineInput extends View {
     this.at = 0;
     this.cx.notify();
     if (!target || range.start !== range.end || !text.slice(0, range.end).includes("/")) return;
-    this.cx.timer.after(90, cx => {
-      if (version !== this.version) return;
-      cx.spawn(async () => {
-        try {
-          const result = await this.request("complete", target, { text, cursor: range.end });
-          if (version !== this.version || !this.fieldFocused || this.field.value() !== text ||
-              this.field.selected_range().end !== range.end) return;
-          this.items = result.items || [];
-          if (this.items.length) this.menuScroll.scroll_to_item(0);
-          this.cx.notify();
-        } catch (error) { if (version === this.version) this.notice(target, error.message); }
-      });
-    });
+    const result = this.index.complete(text, range.end);
+    if (version !== this.version || this.field.value() !== text) return;
+    this.items = result.items || [];
+    if (this.items.length) this.menuScroll.scroll_to_item(0);
+    this.cx.notify();
   }
 
   accept(index = this.at) {
     const item = this.items[index];
-    if (!item || this.accepting) return;
-    const target = this.target, text = this.field.value(), cursor = this.field.selected_range().end;
-    this.accepting = true;
-    this.cx.spawn(async () => {
-      try {
-        const result = await this.request("apply", target, { text, cursor, item });
-        if (target !== this.target || this.field.value() !== text || this.field.selected_range().end !== cursor) return;
-        this.field.set_value(result.text);
-        this.field.set_selected_range({ start: result.cursor, end: result.cursor });
-        this.session(target).draft.text = result.text;
-        this.dismiss();
-        this.field.focus();
-      } catch (error) { this.notice(target, error.message); }
-      finally { this.accepting = false; }
-    });
+    if (!item || !this.target) return;
+    try {
+      const result = this.index.apply(this.field.value(), this.field.selected_range().end, item);
+      this.session(this.target).draft.text = result.text;
+      this.restore(this.session(this.target).draft);
+      this.field.set_selected_range({ start: result.cursor, end: result.cursor });
+      this.field.focus();
+    } catch (error) { this.notice(this.target, error.message); }
   }
 
   notice(target, message) {
@@ -263,9 +279,57 @@ export default class InlineInput extends View {
           }
         }
         state.message = "";
+        this.loadPreviews();
       } catch (error) { this.notice(target, error.message); }
       finally { state.imports--; if (operation === "paste") state.pastePending = false; this.cx.notify(); }
     });
+  }
+
+  loadPreviews() {
+    const target = this.target;
+    for (const item of this.sessions.get(target)?.draft.attachments || []) {
+      if (this.previews.has(item.path)) continue;
+      this.previews.set(item.path, { pending: true });
+      this.cx.spawn(async () => {
+        try {
+          const result = await this.request("preview", target, { session: target, attachments: [item.path] });
+          const preview = result.attachments?.[0];
+          if (preview?.path !== item.path || !preview.thumbnail?.startsWith("/") ||
+              typeof preview.thumbnail_asset !== "string" || typeof preview.preview_asset !== "string" ||
+              !(preview.width > 0 && preview.height > 0)) throw Error("Preview unavailable.");
+          this.previews.set(item.path, preview);
+        } catch (error) { this.previews.set(item.path, { error: error.message }); }
+        this.cx.notify();
+      });
+    }
+  }
+
+  removeAttachment(target, path) {
+    const state = this.sessions.get(target);
+    if (!state) return;
+    state.draft.attachments = state.draft.attachments.filter(item => item.path !== path);
+    this.fitFooter();
+    this.cx.notify();
+  }
+
+  attachment(item, colors, zoom) {
+    const preview = this.previews.get(item.path), target = this.target;
+    const size = imageSize(preview, 64 * zoom, 64 * zoom);
+    const trigger = div().id("thumbnail-" + item.path).w(64 * zoom).h(64 * zoom)
+      .flex_none().flex().items_center().justify_center().rounded(6).overflow_hidden().bg(colors.raised)
+      .cursor_pointer().tooltip(preview?.error || item.name).accessibility_label("Preview " + item.name)
+      .child(preview?.thumbnail_asset ? image(preview.thumbnail_asset).w(size.width).h(size.height).rounded(4) : div().text_size(11).child(item.name));
+    const bounds = window.bounds();
+    const large = imageSize(preview, Math.max(64, Math.min(640 * zoom, bounds.width - 32)),
+      Math.max(64, Math.min(480 * zoom, bounds.height - 64)));
+    const control = preview?.thumbnail_asset ? Popover.new("preview-" + item.path).trigger(trigger)
+      .content(v_flex().gap(6).p(8).bg(colors.popover).rounded(6)
+        .child(image(preview.preview_asset).w(large.width).h(large.height).rounded(4))
+        .child(div().text_size(11).truncate().child(item.name))) : trigger;
+    return h_flex().gap(2).flex_none().items_start().child(control)
+      .child(Button.new("remove-" + item.path).child("×").w(20).h(20)
+        .tooltip("Remove " + item.name).accessibility_label("Remove " + item.name)
+        .on_click((_, cx) => { cx.stop_propagation(); this.removeAttachment(target, item.path); }));
   }
 
   browse(direction) {
@@ -321,8 +385,9 @@ export default class InlineInput extends View {
     const height = this.rowHeight ?? size * look.terminal_line_height;
     if (!(height > 0)) return;
     const state = this.sessions.get(this.target);
-    const extra = Number(Boolean(state?.draft.attachments.length)) + Number(Boolean(state?.message)) + Number(Boolean(state?.delivery?.pending));
-    const pixels = Math.max(40, Math.min(160, Math.ceil((this.intrinsicHeight + height * extra + 12) / zoom)));
+    const extra = Number(Boolean(state?.message)) + Number(Boolean(state?.delivery?.pending));
+    const attachmentHeight = state?.draft.attachments.length ? 70 * zoom : 0;
+    const pixels = Math.max(40, Math.min(190, Math.ceil((this.intrinsicHeight + attachmentHeight + height * extra + 12) / zoom)));
     if (this.height !== pixels) {
       this.height = pixels;
       run("layout.resize", { id: node, px: pixels });
@@ -341,16 +406,18 @@ export default class InlineInput extends View {
     if (look.font_weight) field = field.font_weight(look.font_weight);
     const height = this.rowHeight ?? size * look.terminal_line_height;
     if (height > 0) field = field.line_height(height + "px").flex_none();
-    const items = this.items, rowHeight = Math.ceil(height || size) + 4;
+    const items = this.items, rowHeight = Math.ceil(height || size) + 22;
     const list = v_virtual_list("inline-options", items.length, rowHeight, index => items[index].value,
       range => items.slice(range.start, range.end).map((item, offset) => {
         const label = item.label || item.value;
         const details = [label, item.description].filter(Boolean).join("\n");
-        return div().id("inline-option-" + item.value).h(rowHeight).px(8).text_size(size)
-          .truncate().bg(range.start + offset === this.at ? colors.selected : colors.popover)
-          .tooltip(details).accessibility_label(details).child(label);
+        return v_flex().id("inline-option-" + item.value).h(rowHeight).px(8).justify_center()
+          .bg(range.start + offset === this.at ? colors.selected : colors.popover)
+          .tooltip(details).accessibility_label(details)
+          .child(div().text_size(size).truncate().child(label))
+          .child(div().text_size(Math.max(11, size - 2)).text_color(colors.muted).truncate().child(item.description || ""));
       }))
-      .w(280).h(Math.min(140, items.length * rowHeight)).bg(colors.popover)
+      .w(Math.max(200, Math.min(720 * (look.zoom || 1), window.bounds().width - 32))).h(Math.min(240, items.length * rowHeight)).bg(colors.popover)
       .border_1().border_color(colors.border).track_scroll(this.menuScroll)
       .on_item_click((value, cx) => { cx.stop_propagation(); this.accept(this.items.findIndex(item => item.value === value)); });
     const intrinsic = div().id("inline-field-size").w_full().flex_none().on_size_change(size => {
@@ -374,9 +441,9 @@ export default class InlineInput extends View {
       ["down", () => { this.at = Math.min(this.items.length - 1, this.at + 1); this.menuScroll.scroll_to_item(this.at); this.cx.notify(); }],
       ["accept", () => this.accept()], ["dismiss", () => this.dismiss()]]) body = bind(body, key, fn);
     root = root.child(body.child(popup));
-    if (chips.length) root = root.child(h_flex().gap(4).children(chips.map((chip, index) =>
-      div().id("chip-" + index).px(5).text_size(size).rounded(3).bg(colors.raised).cursor_pointer()
-        .on_click(() => { state.draft.attachments.splice(index, 1); this.cx.notify(); }).child(chip.name + " ×"))));
+    if (chips.length) root = root.child(h_flex().id("attachment-strip").gap(6).px(6).py(3)
+      .h(70 * (look.zoom || 1)).flex_none().overflow_x_scrollbar()
+      .children(chips.map(item => this.attachment(item, colors, look.zoom || 1))));
     if (state?.delivery?.pending) root = root.child(div().px(6).text_size(11).text_color(colors.muted).child(state.delivery.pending + " pending"));
     if (state?.message) root = root.child(div().px(6).text_size(11).text_color(colors.muted).child(state.message));
     return root;

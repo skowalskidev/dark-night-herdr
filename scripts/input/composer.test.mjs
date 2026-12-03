@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { createSkillIndex } from '../../mods/skill-index.js'
 import { composer, imageDrop, skillProvider } from './composer.mjs'
 
 const tick = () => new Promise(resolve => setImmediate(resolve))
 const paste = text => '\x1b[200~' + text + '\x1b[201~'
-function fixture(handler) {
+function fixture(handler, {skills = false} = {}) {
   const calls = []
   const tui = { terminal: { columns: 80, rows: 10 }, requestRender() {}, setLayoutRoot(root) { this.root = root }, setFocus(field) { field.focused = true; this.field = field } }
   const app = composer({ target: 't7', session: 't7', tui, quit() {}, call: async (cmd, data) => {
+    if (cmd === 'skills' && !skills) return { skills: [] }
     calls.push([cmd, data])
     return handler(cmd, data)
   } })
@@ -52,20 +54,21 @@ test('bracketed text and failed file drops remain editable and never send', asyn
   assert.equal(editor.getExpandedText(), "notes\n/tmp/a.png'/tmp/a b.png'")
 })
 
-test('newer skill discovery wins and Pi filters and renders descriptions', async () => {
-  const pending = []
-  const provider = skillProvider(() => new Promise(r => pending.push(r)), assert.fail)
-  const options = { signal: new AbortController().signal }
-  const first = provider.getSuggestions(['/'], 0, 1, options)
-  const next = provider.getSuggestions(['/ship'], 0, 5, options)
-  pending[1]({ skills: [{ name: 'demo:ship', description: 'Ship it' }, { name: 'other' }] })
-  assert.deepEqual((await next).items, [{ label: 'demo:ship', value: 'demo:ship', description: 'Ship it' }])
-  pending[0]({ skills: [{ name: 'old' }] })
-  assert.equal(await first, null)
+test('Pi completion reads warmed data without starting another discovery', async () => {
+  let calls = 0
+  const index = createSkillIndex({load: async () => { calls++; return {skills:[{name:'demo:ship', description:'Ship it'}]} }})
+  await index.start()
+  const provider = skillProvider(index)
+  const options = {signal: new AbortController().signal}
+  for (const prefix of ['/', '/s', '/sh']) {
+    assert.deepEqual(provider.getSuggestions([prefix],0,prefix.length,options).items,
+      [{label:'demo:ship',value:'demo:ship',description:'Ship it'}])
+  }
+  assert.equal(calls,1)
 })
 
 test('Enter selects an open Pi menu, then a separate Enter sends', async () => {
-  const { editor, input, calls } = fixture(cmd => cmd === 'skills' ? { skills: [{ name: 'demo:ship', description: 'Ship' }] } : { sent: true })
+  const { editor, input, calls } = fixture(cmd => cmd === 'skills' ? { skills: [{ name: 'demo:ship', description: 'Ship' }] } : { sent: true }, {skills:true})
   input('/')
   for (let i = 0; i < 100 && !editor.isShowingAutocomplete(); i++) await new Promise(r => setTimeout(r, 5))
   assert.equal(editor.isShowingAutocomplete(), true)
@@ -95,7 +98,9 @@ test('slash results rank exact name and description words before fuzzy matches',
     { name: 'diagram', description: 'Perform a full review' }, { name: 'demo:fulfillment' },
     { name: 'demo:ship-full' }, { name: 'demo:work-full' }, { name: 'demo:ship-verify' }
   ]
-  const provider = skillProvider(async () => ({ skills }), assert.fail)
+  const index = createSkillIndex({load: async () => ({skills})})
+  await index.start()
+  const provider = skillProvider(index)
   const suggest = async query => (await provider.getSuggestions(['please /' + query], 0, 8 + query.length,
     { signal: new AbortController().signal })).items.map(item => item.value)
   const full = await suggest('full')
@@ -108,7 +113,9 @@ test('slash results rank exact name and description words before fuzzy matches',
 
 test('token completion preserves other lines, earlier text and later text when editing inside a token', async () => {
   let discovers = 0
-  const provider = skillProvider(async () => { discovers++; return { skills: [{ name: 'demo:ship-verify' }] } }, assert.fail)
+  const index = createSkillIndex({load: async () => { discovers++; return {skills:[{name:'demo:ship-verify'}]} }})
+  await index.start()
+  const provider = skillProvider(index)
   const lines = ['first line', '  /demo:one then /verXX and keep this', 'last line']
   const col = lines[1].indexOf('XX')
   const options = { signal: new AbortController().signal }
@@ -122,7 +129,7 @@ test('token completion preserves other lines, earlier text and later text when e
 })
 
 test('native Pi editor opens and chains two mid-message completions without submitting', async () => {
-  const { editor, input, calls } = fixture(() => ({ skills: [{ name: 'demo:work-full' }, { name: 'demo:ship-verify' }] }))
+  const { editor, input, calls } = fixture(() => ({ skills: [{ name: 'demo:work-full' }, { name: 'demo:ship-verify' }] }), {skills:true})
   input(paste('first line\nplease '))
   for (const token of ['/full', '/verify']) {
     for (const char of token) input(char)
@@ -178,7 +185,7 @@ test('failed delivery restores its draft, queued follow-up and current edits wit
 })
 
 test('native editor cursor and selected choice both remain visible in a short multiline pane', async () => {
-  const { tui, input, editor } = fixture(() => ({ skills: Array.from({ length: 10 }, (_, i) => ({ name: 'full-' + i })) }))
+  const { tui, input, editor } = fixture(() => ({ skills: Array.from({ length: 10 }, (_, i) => ({ name: 'full-' + i })) }), {skills:true})
   tui.terminal.rows = 4
   tui.terminal.columns = 30
   input(paste('one\ntwo\nthree '))

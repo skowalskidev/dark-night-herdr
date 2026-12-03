@@ -2,6 +2,8 @@
 // Upstream repository: 125,429 stars when researched on 2026-12-03.
 // https://github.com/earendil-works/pi/tree/main/packages/tui
 import { createDelivery, recoveryDraft } from '../../mods/input-delivery.js'
+import { createSkillIndex } from '../../mods/skill-index.js'
+import { watchSkillDirectory } from './watch-skills.mjs'
 import { backendCall, skillProvider, skillToken } from './core.mjs'
 export { backendCall, skillProvider } from './core.mjs'
 import { isAbsolute } from 'node:path'
@@ -51,7 +53,19 @@ export function composer({ target, session, call, tui, quit }) {
     tui.requestRender()
   }
   function report(text) { message = text; render() }
-  editor.setAutocompleteProvider(skillProvider(call, report))
+  const index = createSkillIndex({load: () => call('skills'), watch: watchSkillDirectory,
+    fallback(refresh) {
+      const timer = setInterval(refresh, 60000)
+      timer.unref()
+      return () => clearInterval(timer)
+    },
+    onError: error => report(error.message),
+    onChange() {
+      const {line, col} = editor.getCursor()
+      if (skillToken(editor.getLines()[line], col)) editor.tryTriggerAutocomplete()
+    }})
+  editor.setAutocompleteProvider(skillProvider(index))
+  void index.start()
   function remember(entry) {
     if (entry.target !== target || !entry.text) return
     history.set(entry.text.trim(), entry.attachments || [])
@@ -91,7 +105,7 @@ export function composer({ target, session, call, tui, quit }) {
     // An image/text capture must finish before later input can submit its draft.
     // A delivery acknowledgment can arrive independently while composing.
     if (readingPaste) { queued.push(data); return }
-    if (matchesKey(data, 'ctrl+c')) { quit(); return }
+    if (matchesKey(data, 'ctrl+c')) { index.close(); quit(); return }
     const bracketed = data.startsWith(beginPaste) && data.endsWith(endPaste)
     const pasteText = bracketed ? data.slice(beginPaste.length, -endPaste.length) : ''
     const files = bracketed && imageDrop(pasteText)
@@ -169,7 +183,7 @@ export function composer({ target, session, call, tui, quit }) {
   ]))
   tui.setFocus(field)
   render()
-  return { editor, input, async loadHistory() {
+  return { editor, input, close: () => index.close(), async loadHistory() {
     try { for (const entry of (await call('history')).history) remember(entry) }
     catch (error) { report(error.message) }
   } }
@@ -179,7 +193,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { values } = parseArgs({ options: { target: { type: 'string' }, session: { type: 'string' }, backend: { type: 'string' } } })
   if (!values.backend || !isAbsolute(values.backend)) throw new Error('An absolute --backend is required')
   const tui = new TuiAltScreen(new ProcessTerminal(), false, undefined, { copyOnSelect: false })
-  const quit = () => { tui.stop(); process.exit(0) }
+  const quit = () => { app.close(); tui.stop(); process.exit(0) }
   const app = composer({ ...values, call: backendCall(values.backend, values.session), tui, quit })
   process.once('SIGTERM', quit)
   process.once('SIGHUP', quit)

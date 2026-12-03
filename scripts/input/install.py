@@ -18,6 +18,12 @@ VERSION = "1.8.0"
 LAYOUT = "dark-night-input"
 NATIVE_LAYOUT = "dark-night-native-input"
 
+MOD_HELPERS = {
+    "pi-input": ("sidebar.js", "input-target.js"),
+    "native-input": ("sidebar.js", "input-target.js", "input-delivery.js", "skill-index.js",
+                     "pi-fuzzy.js", "pi-fuzzy.LICENSE"),
+}
+
 
 def private_dir(path):
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -30,7 +36,7 @@ def private_dir(path):
 def input_layout(original, root, kind="pi"):
     if kind not in {"pi", "native"}:
         raise ValueError("Unknown input trial")
-    native_footer = {"id": "native-input", "type": "block", "size": {"px": 44}, "min": 40, "max": 160,
+    native_footer = {"id": "native-input", "type": "block", "size": {"px": 44}, "min": 40, "max": 190,
                      "content": {"mod": "native-input", "props": {"root": str(root), "node": shutil.which("node"),
                                                                   "layoutNodeId": "native-input"}}}
     tree = copy.deepcopy(original)
@@ -101,8 +107,7 @@ def install(home, source_layout=None, *, select=True):
             temporary.replace(helper)
     # Both interfaces live inside Herdr. Shared modules are materialized because
     # the native host rejects module imports resolving outside the mod folder.
-    for mod, helpers in [("pi-input", ["sidebar.js", "input-target.js"]),
-                         ("native-input", ["sidebar.js", "input-target.js", "input-delivery.js"])]:
+    for mod, helpers in MOD_HELPERS.items():
         target = home / "mods" / mod
         target.mkdir(parents=True, exist_ok=True)
         for name in ("main.js", "mod.json"):
@@ -181,8 +186,7 @@ def main():
             for name in [LAYOUT, NATIVE_LAYOUT]:
                 if not (args.app_home / "layouts" / f"{name}.json").is_file():
                     raise ValueError("Input layout missing; rerun install")
-            for mod, helpers in [("pi-input", ["sidebar.js", "input-target.js"]),
-                                 ("native-input", ["sidebar.js", "input-target.js", "input-delivery.js"])]:
+            for mod, helpers in MOD_HELPERS.items():
                 for name in ["main.js", "mod.json", *helpers]:
                     source = ROOT / "mods" / (mod + "/" + name if name in {"main.js", "mod.json"} else name)
                     installed = args.app_home / "mods" / mod / name

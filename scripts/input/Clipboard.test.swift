@@ -151,6 +151,38 @@ enum ClipboardTests {
         board.setString("two\nlines", forType: .string)
         let text = try capture(board, in: dest)
         precondition(text.text == "two\nlines" && text.attachments.isEmpty)
+        let wide = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 400, pixelsHigh: 200, bitsPerSample: 8,
+                                    samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB,
+                                    bytesPerRow: 1200, bitsPerPixel: 24)!
+        let original = wide.representation(using: .png, properties: [:])!
+        let attachment = try saveImage(original, name: "Wide image.png", in: dest)
+        let previews = dest.appendingPathComponent("previews", isDirectory: true)
+        let miniature = try makeThumbnail(URL(fileURLWithPath: attachment.path), in: previews)
+        precondition(miniature.path == attachment.path && miniature.width == 256 && miniature.height == 128)
+        let untouched = try Data(contentsOf: URL(fileURLWithPath: miniature.path))
+        precondition(untouched == original, "Preview must preserve the sent path and original image bytes")
+        var previewInfo = stat()
+        precondition(lstat(miniature.thumbnail!, &previewInfo) == 0 && previewInfo.st_mode & 0o777 == 0o600)
+        let decodedPreview = CGImageSourceCreateWithURL(URL(fileURLWithPath: miniature.thumbnail!) as CFURL, nil)!
+        let decodedImage = CGImageSourceCreateImageAtIndex(decodedPreview, 0, nil)!
+        precondition(decodedImage.width == 256 && decodedImage.height == 128)
+        let largePreview = CGImageSourceCreateWithURL(URL(fileURLWithPath: miniature.preview!) as CFURL, nil)!
+        let largeImage = CGImageSourceCreateImageAtIndex(largePreview, 0, nil)!
+        precondition(largeImage.width == 400 && largeImage.height == 200)
+        let rotatedData = NSMutableData()
+        let rotatedWriter = CGImageDestinationCreateWithData(rotatedData, "public.jpeg" as CFString, 1, nil)!
+        CGImageDestinationAddImage(rotatedWriter, wide.cgImage!, [kCGImagePropertyOrientation: 6] as CFDictionary)
+        precondition(CGImageDestinationFinalize(rotatedWriter))
+        let rotated = try saveImage(rotatedData as Data, name: "Rotated.jpg", in: dest)
+        let rotatedPreview = try makeThumbnail(URL(fileURLWithPath: rotated.path), in: previews)
+        precondition(rotatedPreview.width == 128 && rotatedPreview.height == 256)
+        let uprightSource = CGImageSourceCreateWithURL(URL(fileURLWithPath: rotatedPreview.preview!) as CFURL, nil)!
+        let upright = CGImageSourceCreateImageAtIndex(uprightSource, 0, nil)!
+        precondition(upright.width == 200 && upright.height == 400)
+        let alias = dest.appendingPathComponent("preview-alias.png")
+        try FileManager.default.createSymbolicLink(atPath: alias.path, withDestinationPath: attachment.path)
+        checkError("Cannot read") { _ = try makeThumbnail(alias, in: previews) }
+        print("Verified aspect-preserved image miniature, private preview, unchanged original path/bytes and symlink rejection.")
         print("Passed named-pasteboard image, file URL, lazy image, fulfilled file promise, drag-only diagnostic, permissions, persistence, size limit and text fixtures.")
     }
 }

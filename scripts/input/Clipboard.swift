@@ -12,6 +12,10 @@ struct PasteError: LocalizedError {
 struct Attachment: Codable {
     let path: String
     let name: String
+    var thumbnail: String? = nil
+    var preview: String? = nil
+    var width: Int? = nil
+    var height: Int? = nil
 }
 
 struct PasteResult: Codable {
@@ -87,6 +91,59 @@ func importFile(_ url: URL, in folder: URL) throws -> Attachment {
         guard data.count <= imageLimit else { throw PasteError("Image exceeds 25 MiB.") }
     }
     return try saveImage(data, name: url.lastPathComponent, in: folder)
+}
+
+// ImageIO decodes a bounded preview without rewriting the original sent image.
+func makeThumbnail(_ url: URL, in folder: URL) throws -> Attachment {
+    try ensurePrivateDirectory(folder)
+    let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW)
+    guard fd >= 0 else { throw PasteError("Cannot read the attachment preview.") }
+    let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    defer { try? file.close() }
+    var info = stat()
+    guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+          info.st_uid == geteuid(), info.st_mode & 0o077 == 0,
+          info.st_size > 0, info.st_size <= imageLimit else {
+        throw PasteError("Preview requires a private image attachment.")
+    }
+    var data = Data()
+    while let chunk = try file.read(upToCount: min(262144, imageLimit + 1 - data.count)), !chunk.isEmpty {
+        data.append(chunk)
+        guard data.count <= imageLimit else { throw PasteError("Image exceeds 25 MiB.") }
+    }
+    guard data.count <= imageLimit,
+          let source = CGImageSourceCreateWithData(data as CFData, nil),
+          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 256
+          ] as CFDictionary) else { throw PasteError("Cannot decode the attachment preview.") }
+    func writePNG(_ image: CGImage) throws -> URL {
+        let bytes = NSMutableData()
+        guard let writer = CGImageDestinationCreateWithData(bytes, UTType.png.identifier as CFString, 1, nil) else {
+            throw PasteError("Cannot create the attachment preview.")
+        }
+        CGImageDestinationAddImage(writer, image, nil)
+        guard CGImageDestinationFinalize(writer) else { throw PasteError("Cannot encode the attachment preview.") }
+        let target = folder.appendingPathComponent(UUID().uuidString + ".png")
+        let out = open(target.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard out >= 0 else { throw PasteError("Cannot save the attachment preview.") }
+        let output = FileHandle(fileDescriptor: out, closeOnDealloc: true)
+        do { try output.write(contentsOf: bytes as Data); try output.close() }
+        catch { try? FileManager.default.removeItem(at: target); throw error }
+        return target
+    }
+    guard let large = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: 1600
+      ] as CFDictionary) else { throw PasteError("Cannot decode the attachment preview.") }
+    let target = try writePNG(image)
+    do {
+        let expanded = try writePNG(large)
+        return Attachment(path: url.path, name: url.lastPathComponent, thumbnail: target.path,
+                          preview: expanded.path, width: image.width, height: image.height)
+    } catch { try? FileManager.default.removeItem(at: target); throw error }
 }
 
 let promisedURLType = NSPasteboard.PasteboardType("com.apple.pasteboard.promised-file-url")
@@ -176,17 +233,25 @@ enum ClipboardCommand {
             var args = Array(CommandLine.arguments.dropFirst()).makeIterator()
             var destination: String?
             var name: String?
+            var thumbnail: String?
             while let flag = args.next() {
                 guard let value = args.next(), !value.isEmpty else { throw PasteError("Missing argument value.") }
                 switch flag {
                 case "--destination": destination = value
                 case "--pasteboard": name = value
+                case "--thumbnail": thumbnail = value
                 default: throw PasteError("Unknown argument.")
                 }
             }
             guard let destination, destination.hasPrefix("/") else { throw PasteError("Supply an absolute --destination folder.") }
-            let board = name.map { NSPasteboard(name: .init($0)) } ?? .general
-            result = try capture(board, in: URL(fileURLWithPath: destination, isDirectory: true))
+            let folder = URL(fileURLWithPath: destination, isDirectory: true)
+            if let thumbnail {
+                guard thumbnail.hasPrefix("/"), name == nil else { throw PasteError("Invalid preview arguments.") }
+                result = PasteResult(attachments: [try makeThumbnail(URL(fileURLWithPath: thumbnail), in: folder)])
+            } else {
+                let board = name.map { NSPasteboard(name: .init($0)) } ?? .general
+                result = try capture(board, in: folder)
+            }
         } catch { result = PasteResult(error: error.localizedDescription) }
         if let json = try? JSONEncoder().encode(result) {
             FileHandle.standardOutput.write(json)

@@ -44,6 +44,11 @@ class InputLayoutTests(unittest.TestCase):
         self.assertEqual(terminal, original["children"][0])
         self.assertEqual(field["content"]["mod"], "native-input")
         self.assertNotIn("children", field)
+        self.assertEqual(field["max"], 190)
+        helpers = installer.MOD_HELPERS["native-input"]
+        for name in ("skill-index.js","pi-fuzzy.js","pi-fuzzy.LICENSE"):
+            self.assertIn(name, helpers)
+            self.assertTrue((installer.ROOT / "mods" / name).is_file())
         self.assertLessEqual(field["size"]["px"], 44)
         self.assertEqual(installer.input_layout(native, Path("/example/install"), "native"), native)
         pi = installer.input_layout(original, Path("/example/install"))

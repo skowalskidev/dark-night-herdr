@@ -73,6 +73,23 @@ def discover(home):
         except (OSError, KeyError, TypeError, ValueError, AttributeError):
             pass
     trusted_roots = tuple(root.resolve() for root, _ in sources if root.is_dir())
+    # Recursive watches on the install roots also cover later additions. Watch
+    # symlink destinations separately because filesystem watchers differ there.
+    watch = set()
+    missing = set()
+    def watch_root(path):
+        candidate = path.resolve()
+        while not candidate.is_dir() and candidate != candidate.parent:
+            candidate = candidate.parent
+        if candidate not in {home, *home.parents}:
+            watch.add(candidate)
+        else:
+            missing.add(str(path))
+    for root, _ in sources:
+        watch_root(root)
+        if root.is_symlink():
+            watch_root(root.parent)
+    watch_root(index.parent)
     visited, catalog = set(), {}
     for root, personal in sources:
         stack = [(root, "", personal, frozenset())]
@@ -88,10 +105,14 @@ def discover(home):
                     # home/system directories reached through a repository symlink.
                     if not any((real / marker).is_file() for marker in ("SKILL.md", *MANIFESTS)):
                         continue
+                if directory.is_symlink():
+                    watch_root(real)
                 declared = []
                 for manifest in MANIFESTS:
                     file = real / manifest
                     if file.is_file():
+                        if file.is_symlink():
+                            watch_root(file.resolve().parent)
                         data = json.loads(file.read_text())
                         plugin = data.get("name")
                         if isinstance(plugin, str) and NAME.fullmatch(plugin):
@@ -115,6 +136,8 @@ def discover(home):
                     if NAME.fullmatch(name):
                         qualified = f"{namespace}:{name}" if namespace else name
                         resolved = skill.resolve()
+                        if skill.is_symlink():
+                            watch_root(resolved.parent)
                         prev = catalog.get(resolved)
                         if prev is None or (namespace and ":" not in prev["name"]):
                             catalog[resolved] = dict(name=qualified, path=str(resolved),
@@ -131,7 +154,9 @@ def discover(home):
     distinct = {}
     for entry in catalog.values():
         distinct.setdefault(entry["name"], entry)
-    return sorted(distinct.values(), key=lambda entry: entry["name"].casefold())
+    roots = sorted(path for path in watch if not any(parent in watch for parent in path.parents))
+    return {"skills": sorted(distinct.values(), key=lambda entry: entry["name"].casefold()),
+            "watchPaths": [str(path) for path in roots], "missingWatchPaths": sorted(missing)}
 
 
 def private_dir(path):
@@ -203,6 +228,34 @@ def attach(base, values):
     except Exception:
         shutil.rmtree(folder)
         raise
+
+
+def preview(base, values, helper, home):
+    images = [owned(base, value) for value in values]
+    app_home = Path(os.environ.get("HERDR_APP_HOME") or (home or Path.home()) / ".config/herdr-app")
+    if not app_home.is_absolute():
+        raise ValueError("Herdr app home must be absolute.")
+    data = app_home / "data"
+    for directory in (app_home, data):
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise ValueError("Unsafe preview asset directory.")
+    folder = private_dir(private_dir(data / "native-input-previews") / base.name)
+    for image in images:
+        raw = command_json([helper, "--thumbnail", image["path"], "--destination", str(folder)],
+                           "Could not preview this image.", clipboard=True)
+        item, = raw["attachments"]
+        if item.get("path") != image["path"] or not all(
+                type(item.get(key)) is int and item[key] > 0 for key in ("width", "height")):
+            raise ValueError("Invalid image preview.")
+        thumb = owned(folder, item["thumbnail"])
+        expanded = owned(folder, item["preview"])
+        image.update(thumbnail=thumb["path"], preview=expanded["path"],
+                     thumbnail_asset=Path(thumb["path"]).relative_to(app_home.resolve()).as_posix(),
+                     preview_asset=Path(expanded["path"]).relative_to(app_home.resolve()).as_posix(),
+                     width=item["width"], height=item["height"])
+    return {"attachments": images}
 
 
 def command_json(argv, failure, *, clipboard=False):
@@ -343,12 +396,12 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="action", required=True)
-    for action in ("skills", "attach", "paste", "send", "history", "target", "capture-folder", "appearance", "request-folder"):
+    for action in ("skills", "attach", "paste", "send", "history", "target", "capture-folder", "appearance", "request-folder", "preview"):
         sub = commands.add_parser(action)
         sub.add_argument("--home", type=Path)
         if action not in {"skills", "target", "appearance", "request-folder"}:
             sub.add_argument("--session")
-        if action in {"attach", "send", "appearance"}:
+        if action in {"attach", "send", "appearance", "preview"}:
             sub.add_argument("--input-json", action="store_true")
         if action == "attach":
             sub.add_argument("paths", nargs="*")
@@ -370,7 +423,7 @@ def main():
         check_target(os.environ.get("HERDR_HC", "hc"), target)
         return {"target": target}
     if args.action == "skills":
-        return {"skills": discover(args.home or Path.home())}
+        return discover(args.home or Path.home())
     data = json.load(sys.stdin) if getattr(args, "input_json", False) else {}
     if not isinstance(data, dict):
         raise ValueError("Expected an input object.")
@@ -380,10 +433,15 @@ def main():
         return {"destination": tempfile.mkdtemp(dir=base)}
     if args.action == "history":
         return {"history": load_history(base)}
-    if args.action == "paste":
+    if args.action in {"paste", "preview"}:
         helper = os.environ.get("HERDR_CLIPBOARD") or str(input_state(args.home, create=False) / "bin/clipboard")
         if not os.access(helper, os.X_OK):
             raise ValueError("Clipboard helper unavailable.")
+        if args.action == "preview":
+            values = data.get("attachments")
+            if not isinstance(values, list):
+                raise ValueError("Expected a list of attachments.")
+            return preview(base, values, helper, args.home)
         folder = Path(tempfile.mkdtemp(dir=base))
         try:
             raw = command_json([helper, "--destination", str(folder)], "Could not read the pasteboard.", clipboard=True)

@@ -241,6 +241,47 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
         self.assertEqual(self.calls()[-1][-1], normalized)
         self.assertEqual(self.call("history","--session","t1")["history"][0]["text"], normalized)
 
+    def test_thumbnail_keeps_original_and_rejects_external_files(self):
+        app_home = self.home / "profile"
+        self.env["HERDR_APP_HOME"] = str(app_home)
+        data = app_home / "data"
+        data.mkdir(parents=True)
+        data.chmod(0o750)
+        original, = self.call("attach","--session","t1",str(self.src))["attachments"]
+        helper = self.home / "thumb-helper"
+        helper.write_text("""#!/usr/bin/env python3
+import json,sys
+from pathlib import Path
+assert sys.argv[1] == '--thumbnail' and sys.argv[3] == '--destination'
+source = Path(sys.argv[2])
+dest = Path(sys.argv[4])/'thumb.png'
+dest.write_bytes(source.read_bytes())
+expanded = Path(sys.argv[4])/'expanded.png'
+expanded.write_bytes(source.read_bytes())
+print(json.dumps(dict(attachments=[dict(path=str(source),thumbnail=str(dest),preview=str(expanded),width=200,height=100)])))
+""")
+        helper.chmod(0o700)
+        self.env["HERDR_CLIPBOARD"] = str(helper)
+        image, = self.call("preview",data=dict(session="t1",attachments=[original["path"]]))["attachments"]
+        self.assertEqual((image["path"],image["name"],image["width"],image["height"]),
+                         (original["path"],original["name"],200,100))
+        self.assertEqual(stat.S_IMODE(Path(image["thumbnail"]).stat().st_mode),0o600)
+        self.assertEqual(Path(image["preview"]), Path(image["thumbnail"]).with_name("expanded.png"))
+        for key in ("thumbnail","preview"):
+            asset = Path(image[key + "_asset"])
+            self.assertEqual(asset.parent, Path("data/native-input-previews/t1"))
+            self.assertEqual((app_home / asset).resolve(), Path(image[key]))
+            self.assertEqual(stat.S_IMODE((app_home / asset.parent).stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(data.stat().st_mode), 0o750)
+        helper.write_text(helper.read_text().replace("preview=str(expanded)", "preview=str(source)"))
+        self.call("preview",data=dict(session="t1",attachments=[original["path"]]),fail=True)
+        self.call("preview",data=dict(session="t2",attachments=[original["path"]]),fail=True)
+        data.rename(app_home / "real-data")
+        data.symlink_to(app_home / "real-data", target_is_directory=True)
+        failure = self.call("preview",data=dict(session="t1",attachments=[original["path"]]),fail=True)
+        self.assertIn("Unsafe preview asset directory",failure["error"])
+        self.assertFalse(self.calls())
+
     def test_remote_and_failed_send(self):
         target = "fixture/t1"
         item, = self.call("attach","--session",target,str(self.src))["attachments"]

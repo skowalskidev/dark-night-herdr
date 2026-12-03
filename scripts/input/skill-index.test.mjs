@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
+import { createSkillIndex } from '../../mods/skill-index.js'
+import { watchSkillDirectory } from './watch-skills.mjs'
+
+const exec = promisify(execFile)
+const backend = fileURLToPath(new URL('./backend.py', import.meta.url))
+
+test('a changed snapshot supersedes in-flight loads, failures retain data, close releases watchers', async () => {
+  const waits = [], cancelled = [], errors = []
+  let dirty
+  const index = createSkillIndex({
+    load: () => new Promise((resolve,reject) => waits.push({resolve,reject})),
+    watch(root, changed) { dirty = changed; return () => cancelled.push(root) },
+    onError: error => errors.push(error.message)
+  })
+  const first = index.start()
+  assert.deepEqual(index.complete('/',1).items,[])
+  waits.shift().resolve({skills:[{name:'one'}],watchPaths:['/fixture/a']})
+  await first
+  await index.start()
+  const updating = dirty()
+  dirty()
+  waits.shift().resolve({skills:[{name:'obsolete'}]})
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(index.complete('/',1).items[0].value, 'one')
+  waits.shift().resolve({skills:[{name:'two',description:'second'}],watchPaths:['/fixture/b']})
+  await updating
+  const failed = dirty()
+  waits.shift().reject(Error('fixture unavailable'))
+  await failed
+  assert.deepEqual(errors,['fixture unavailable'])
+  assert.equal(index.complete('/s',2).items[0].description,'second')
+  const closing = dirty()
+  index.close()
+  waits.shift().resolve({skills:[],watchPaths:['/fixture/c']})
+  await closing
+  assert.deepEqual(cancelled,['/fixture/a','/fixture/b'])
+})
+
+test('real directory watches refresh edited, added, removed, and externally linked plugin skills', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'watched-skills-'))
+  t.after(() => rm(home, {recursive:true,force:true}))
+  const root = join(home,'.agents/skills')
+  const plugin = join(home,'linked-fixture')
+  await mkdir(root,{recursive:true})
+  await mkdir(join(plugin,'.claude-plugin'),{recursive:true})
+  const manifest = join(plugin,'.claude-plugin/plugin.json')
+  await writeFile(manifest,'{"name":"demo"}')
+  await symlink(plugin,join(root,'alias'))
+  async function skill(dir,desc) {
+    await mkdir(dir,{recursive:true})
+    await writeFile(join(dir,'SKILL.md'),'---\nname: '+dir.split('/').pop()+'\ndescription: '+desc+'\n---\n')
+  }
+  await skill(join(plugin,'one'),'old')
+  let loads = 0
+  const index = createSkillIndex({
+    async load() {
+      loads++
+      const {stdout} = await exec('python3',[backend,'skills','--home',home])
+      return JSON.parse(stdout)
+    }, watch: watchSkillDirectory
+  })
+  t.after(() => index.close())
+  await index.start()
+  for (let n=0;n<10;n++) assert.equal(index.complete('/one',4).items[0].description,'old')
+  assert.equal(loads,1)
+  async function until(matches) {
+    for (let n=0;n<100;n++) {
+      if (matches(index.complete('/',1).items)) return
+      await new Promise(resolve => setTimeout(resolve,50))
+    }
+    assert.fail('Watch refresh missed a fixture change')
+  }
+  await skill(join(plugin,'one'),'edited')
+  await until(items => items[0]?.description === 'edited')
+  await skill(join(plugin,'nested','two'),'added')
+  await until(items => items.some(item => item.value === 'demo:two'))
+  await writeFile(manifest,'{"name":"updated"}')
+  await until(items => items.some(item => item.value === 'updated:two'))
+  await rm(join(plugin,'one'),{recursive:true})
+  await until(items => items.length === 1 && items[0].value === 'updated:two')
+})
