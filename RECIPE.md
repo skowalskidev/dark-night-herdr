@@ -15,20 +15,20 @@ Left to right, then top to bottom:
 - **Sidebar**, 268px wide, fixed (not resizable, min 44, max 480), on `chrome` (`#040405`):
   - **Brand bar**, 46px: Herdr's logo and name, search and sidebar toggle. Drags the window. The macOS
     traffic lights sit at (12, 16); there is no title bar.
-  - **Spaces**, half of the remaining height (min 90px). A header per machine: `This computer` with a
-    monitor icon, or a remote machine with a 13px cloud and its name, both in `remote` (`#7ab8f5`). Each
-    space row: an 18px rounded (5px) square avatar in the space's colour (default `#22a99a`) with its
-    first letter in bold white 10.5px, the name, then the git branch on the right in dim text. Worktrees
-    sit under their space, indented 22px behind a branch icon, names in `muted`. The `Orchestrator` row's
-    name is gold (`#f2c46d`) with a 13px crown after it; `Reviewer` is violet (`#c9a3f5`) with an eye. A
-    space on another machine has a 13px blue cloud after its name.
-  - **Agents**, the other half (min 90px). Sections in this order: **Team** (the Orchestrator's and
+  - **Agents**, half of the remaining height (min 90px). Sections in this order: **Team** (the Orchestrator's and
     Reviewer's agents, in that order), **Pinned**, then **Needs you**, **Done**, **Working**, **Idle**
     (or one group per space when sorted that way). Each row: the program's 16px icon, the name, how long
     since its status changed (`<1m`), then its status mark. Team rows show the space name in its role
     colour with an 11px crown or eye, then `· <what it's doing>` in dim text. Sub-agents hang under
     their lead, indented 39px with tree lines. A row on another machine ends with an 11px cloud and the
     machine name in 10px `remote` text; sub-agents too.
+  - **Spaces**, the other half (min 90px). A header per machine: `This computer` with a
+    monitor icon, or a remote machine with a 13px cloud and its name, both in `remote` (`#7ab8f5`). Each
+    space row: an 18px rounded (5px) square avatar in the space's colour (default `#22a99a`) with its
+    first letter in bold white 10.5px, the name, then the git branch on the right in dim text. Worktrees
+    sit under their space, indented 22px behind a branch icon, names in `muted`. The `Orchestrator` row's
+    name is gold (`#f2c46d`) with a 13px crown after it; `Reviewer` is violet (`#c9a3f5`) with an eye. A
+    space on another machine has a 13px blue cloud after its name.
   - **Footer**, 69px: `Settings` and `Add machine`.
 - **Work area**, the rest, on `canvas` (`#060708`), split from the sidebar by a 1px `border` line:
   - **Tabs**, 42px: the space's tabs, each with its agent's icon and status. Drags the window.
@@ -67,8 +67,8 @@ pastels (rose `#dc8c95`, sage `#a6bd91`, sand `#d8be87`, steel `#96b2d7`, lilac 
   `divider: {width 1, color border}`, `font: JetBrains Mono`, `font_size: 13`, `font_weight: 500`,
   `terminal_line_height: 1.2`, `toast: toast`.
   - `sidebar` column, `{px: 268}`, `min 44`, `max 480`, `background: chrome`, `resizable: false`:
-    `brand` (`workspace-chrome`, 46px, `window_drag`), `sidebar-lists` column of `spaces`
-    (`simon-spaces`, weight 1, min 90) and `agents` (`simon-agents`, weight 1, min 90), `sidebar-footer`
+    `brand` (`workspace-chrome`, 46px, `window_drag`), `sidebar-lists` column of `agents`
+    (`simon-agents`, weight 1, min 90) and `spaces` (`simon-spaces`, weight 1, min 90), `sidebar-footer`
     (`workspace-chrome` with props `{footer: true}`, 69px).
   - `work` column, `resizable: false`: `tabs` (`tabs`, 42px, `window_drag`); `work-body` row
     (padding 8, gap 8) of `main` (`tab: active`, pane frames: header `pane` mod, height 30, top,

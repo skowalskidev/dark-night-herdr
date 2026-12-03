@@ -26,10 +26,10 @@
           "type": "column",
           "children": [
             {
-              "id": "spaces",
+              "id": "agents",
               "type": "block",
               "content": {
-                "mod": "simon-spaces"
+                "mod": "simon-agents"
               },
               "size": {
                 "weight": 1
@@ -37,10 +37,10 @@
               "min": 90
             },
             {
-              "id": "agents",
+              "id": "spaces",
               "type": "block",
               "content": {
-                "mod": "simon-agents"
+                "mod": "simon-spaces"
               },
               "size": {
                 "weight": 1

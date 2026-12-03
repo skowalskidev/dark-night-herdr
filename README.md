@@ -21,7 +21,7 @@ checks the result. [AGENTS.md](AGENTS.md) has every step.
 | Part | Files | What it does |
 |---|---|---|
 | Theme | `themes/dark-night.json` | Black background, pastel ANSI colours, accents for remote spaces and agent roles |
-| Layout | `layouts/simon.json`, `extras/settings.json` | Herdr's main layout with JetBrains Mono 13, weight 500, line height 1.2 |
+| Layout | `layouts/simon.json`, `extras/settings.json` | Herdr's main layout with agents above spaces, JetBrains Mono 13, weight 500, line height 1.2 |
 | Role marks | `mods/simon-spaces.patch`, `mods/simon-agents.patch`, `mods/roles.js`, `agent-roles.example.json` | The Orchestrator space gets a gold crown, the Reviewer a violet eye, and both sit in a **Team** section at the top of Agents whatever their status |
 | Remote tags | `mods/simon-spaces.patch`, `mods/simon-agents.patch` | Spaces and agents on another machine get a blue cloud and the machine name |
 | Notifications | Herdr’s shipped `toast` mod and bundled sounds | Native notifications for agents, without custom filtering or replacement sound playback |
