@@ -6,12 +6,12 @@ const tick = () => new Promise(resolve => setImmediate(resolve))
 const paste = text => '\x1b[200~' + text + '\x1b[201~'
 function fixture(handler) {
   const calls = []
-  const tui = { requestRender() {}, addChild() {}, setFocus() {}, addInputListener(listener) { this.listener = listener } }
+  const tui = { terminal: { columns: 80, rows: 10 }, requestRender() {}, setLayoutRoot(root) { this.root = root }, setFocus(field) { field.focused = true; this.field = field } }
   const app = composer({ target: 't7', session: 't7', tui, quit() {}, call: async (cmd, data) => {
     calls.push([cmd, data])
     return handler(cmd, data)
   } })
-  return { ...app, calls }
+  return { ...app, calls, tui }
 }
 
 test('image-only drop decodes shell quoting without executing it', () => {
@@ -132,4 +132,62 @@ test('native Pi editor opens and chains two mid-message completions without subm
   }
   assert.equal(editor.getExpandedText(), 'first line\nplease /demo:work-full /demo:ship-verify ')
   assert.ok(calls.every(([cmd]) => cmd === 'skills'))
+})
+
+test('typing and a second explicit Enter work while the recipient acknowledgement is pending', async () => {
+  const acknowledgements = []
+  const { input, editor, calls } = fixture(() => new Promise(resolve => acknowledgements.push(resolve)))
+  input(paste('first'))
+  input('\r')
+  input('\r')
+  input(paste('second'))
+  assert.equal(editor.getText(), 'second')
+  input('\r')
+  input(paste('third draft'))
+  await tick()
+  assert.deepEqual(calls.map(([, data]) => data.text), ['first'])
+  acknowledgements.shift()({ sent: true })
+  await tick()
+  assert.deepEqual(calls.map(([, data]) => data.text), ['first', 'second'])
+  acknowledgements.shift()({ sent: true })
+  await tick()
+  assert.equal(editor.getText(), 'third draft')
+})
+
+test('failed delivery restores its draft, queued follow-up and current edits without sending again', async () => {
+  let rejectFirst
+  const attachment = { name: 'image.png', path: '/managed/image.png' }
+  const { input, editor, calls } = fixture(cmd => cmd === 'paste'
+    ? { attachments: [attachment] }
+    : new Promise((_, reject) => { rejectFirst = reject }))
+  input(paste('first'))
+  input('\x16')
+  await tick()
+  input('\r')
+  input(paste('second'))
+  input('\r')
+  input(paste('third'))
+  await tick()
+  rejectFirst(new Error('Unconfirmed'))
+  await tick()
+  assert.equal(editor.getExpandedText(), 'first\nsecond\nthird')
+  assert.deepEqual(calls.map(([cmd]) => cmd), ['paste', 'send'])
+  input('\r')
+  await tick()
+  assert.deepEqual(calls.at(-1)[1].attachments, [attachment])
+})
+
+test('native editor cursor and selected choice both remain visible in a short multiline pane', async () => {
+  const { tui, input, editor } = fixture(() => ({ skills: Array.from({ length: 10 }, (_, i) => ({ name: 'full-' + i })) }))
+  tui.terminal.rows = 4
+  tui.terminal.columns = 30
+  input(paste('one\ntwo\nthree '))
+  for (const ch of '/full') input(ch)
+  for (let i = 0; i < 100 && !editor.isShowingAutocomplete(); i++) await new Promise(r => setTimeout(r, 5))
+  assert.equal(editor.isShowingAutocomplete(), true)
+  for (let i = 0; i < 4; i++) input('\x1b[B')
+  const rows = tui.field.render(tui.terminal.columns)
+  assert.ok(rows.length <= 3)
+  assert.ok(rows.some(row => row.includes('three /full')))
+  assert.ok(rows.some(row => row.includes('→ full-4')))
 })
