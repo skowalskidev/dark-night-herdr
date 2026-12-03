@@ -4,7 +4,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, watchFolder, readTextFile, home, appHome } from "herdr";
 import { roleFor, followRoles, roleIndex } from "./roles.js";
-import { attentionGlyph, machineOf, needsAttention, statusColor, summarize, workerStatus } from "./sidebar.js";
+import { attentionGlyph, machineOf, needsAttention, statusColor, summarize, workerStatus, styleRow, selectedAgent } from "./sidebar.js";
 
 // Agent roles get the remote cloud's treatment (see simon-spaces): role colour + icon, from the config's one source.
 let roles = [];   // set by followRoles from init
@@ -208,7 +208,7 @@ export default class Agents extends View {
     const k = s.t;
     const st = workerStatus(k, this.listed);
     const pic = icon(k.program, 14, t.foreground);
-    const on = k.address === shown;
+    const on = selectedAgent(k, shown);
     const machine = machineOf(k);
     return h_flex()
       .id(`sub-${k.address}`)
@@ -220,8 +220,7 @@ export default class Agents extends View {
       .gap(0)
       .items_center()
       .text_size(12.5)
-      .when(on, (el) => el.bg(t.raised))
-      .hover((s) => s.bg(t.hover))
+      .when(true, el => styleRow(el, t, on))
       .on_click(() => (this.listed.has(k.address) ? run("pane.focus", { terminal: k.address }) : this.peek(k.address)))
       .children(s.lines.map(l => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(l), el => el.border_l(1.5).border_color(t.input))
@@ -338,6 +337,7 @@ export default class Agents extends View {
     }
 
     const row = (a, i, subs = []) => {
+      const on = selectedAgent(a, shown);
       const pic = icon(a.program, 16, t.foreground);
       const more = detail.get(a.address);
       const machine = machineOf(a);
@@ -352,14 +352,13 @@ export default class Agents extends View {
           .flex_none()
           .items_center()
           .gap(4)
-          .when(a.focused, (el) => el.bg(t.selected))
-          .hover((s) => s.bg(t.hover))
+          .when(true, el => styleRow(el, t, on))
           .on_click(() => run("pane.focus", { pane: a.pane }))
-          .child(div().flex_1().min_w(0).whitespace_nowrap().text_right().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1)))
+          .child(div().flex_1().min_w(0).whitespace_nowrap().text_right().text_color(on ? t.foreground : t.muted).child(String(i + 1)))
           .child(h_flex().w(14).flex_none().items_center().justify_center().child(this.status(t, a, true)));
       }
       const when = this.since(a);
-      const idle = a.status === "idle" && !a.focused;
+      const idle = a.status === "idle" && !on;
       const isPinned = a.pinned;
       const pin = div()
         .id(`pin-${a.address}`)
@@ -390,9 +389,8 @@ export default class Agents extends View {
         .rounded(8)
         .items_center()
         .gap(9)
-        .when(a.focused, (el) => el.bg(t.selected))
+        .when(true, el => styleRow(el, t, on))
         .cursor_pointer()
-        .hover((s) => s.bg(t.hover))
         .on_hover((on, cx) => {
           if (on) this.hovered = a.address;
           else if (this.hovered === a.address) this.hovered = null;
@@ -406,7 +404,7 @@ export default class Agents extends View {
             cx.notify();
           })).child(pic)))
         .child(h_flex().flex_1().min_w(0).gap(5).items_center()
-          .child(div().min_w(0).max_w(full && more ? 120 : 200).truncate().text_color(full && role ? t[role] ?? t.accent : idle ? t.muted : t.foreground).child(name))
+          .child(div().min_w(0).max_w(full && more ? 120 : 200).truncate().text_color(on ? t.foreground : full && role ? t[role] ?? t.accent : idle ? t.muted : t.foreground).child(name))
           .when(full && Boolean(role), el => el.child(svg(`mods/simon-spaces/${role}.svg`).size(11).flex_none().text_color(t[role] ?? t.accent)))
           .when(full && Boolean(more), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${more}`))))
         .when(Boolean(machine), el => el.child(machineTag(t, machine)))
