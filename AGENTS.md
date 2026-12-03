@@ -58,3 +58,11 @@ Expect `exit 0` and `"errors": []`. Report the files installed, any `.bak` files
 2. Remove `mods/simon-spaces`, `mods/simon-agents`, `layouts/simon.json`,
    `themes/dark-night.json` and `agent-roles.json` from `$HERDR_HOME`.
 3. Copy the newest `settings.json.bak.*` back over `settings.json`.
+
+## Optional input trial
+
+For the explicitly requested two-input trial, run `bash scripts/install.sh --input-trial` after
+Herdr is open. It adds a Pi editor pane and a docked GPUI textarea with one shared discovery,
+matching, attachment and send core. Check it with `bash scripts/install.sh --check-input-trial`.
+Read `scripts/input/README.md` for the tests, controls, private state and manual paste check.
+Keep trial changes on a local branch until the user selects a frontend; do not push by default.

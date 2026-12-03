@@ -84,3 +84,49 @@ The installer removes only the old theme-owned silent sound paths; other alert p
 ## License
 
 [MIT](LICENSE)
+
+## Input trial
+
+The local trial offers two inputs below the terminal: the unmodified Pi TUI Editor and Herdr’s
+built-in GPUI textarea. Both use one runtime skill matcher, clipboard reader and delivery backend.
+The GPUI trial is a compact field in the same window. No separate composer window is opened.
+
+Install from this repository after the theme is installed and Herdr is open:
+
+```sh
+bash scripts/install.sh --input-trial
+```
+
+Expect `Herdr inputs installed`. The input-only installer preserves the current theme and alerts.
+It installs the locked MIT Pi-TUI 1.8.0 dependency locally and compiles clipboard/font helpers with
+Xcode Command Line Tools. Node 22.19 or newer is required. No global package or login item is added.
+
+- **Pi:** Cmd+Shift+I selects the Pi layout and focuses its input.
+- **Inline GPUI:** Cmd+Shift+J selects the compact inline field. The **Native input** control also selects it.
+- **Check:** `bash scripts/install.sh --check-input-trial`. Expect exit 0.
+
+Enter accepts an open completion, then the next Enter sends. Shift+Enter adds a newline. Pi recalls history at the draft boundary.
+The GPUI field uses Ctrl+P/Ctrl+N, or Up/Down with an empty draft or while browsing history. Each draft and submitted snapshot stays with its recipient.
+Typing stays available while delivery is pending. An unconfirmed send restores the affected drafts
+for review and is never retried automatically. Herdr’s own draft/dialog guards still apply.
+
+Try both inputs:
+
+1. Type `please /verify`, then accept a skill. Expect earlier text to remain.
+2. Type ` /full` and accept another skill. Expect both completed references in the draft.
+3. Copy an iPhone screenshot and paste into the field. Expect an image chip before sending.
+
+Images persist under `${XDG_STATE_HOME:-~/.local/state}/dark-night-herdr/input/` with 0700 directories
+and 0600 files. Both inputs try image bytes, file URLs and paste-compatible promises, in that order.
+Normal image files can be dropped. An inaccessible file-only clipboard item still needs a readable
+representation from its source. Only the user answers a macOS privacy prompt; no Full Disk Access
+is requested. Physical Universal Clipboard and external promised-file drags remain manual checks.
+
+GPUI suggestions use a bounded scrolling popup anchored to the field. Herdr’s public API exposes no
+textarea caret rectangle, AppKit embedding or per-field ligature feature control. The GPUI trial
+uses the terminal family, weight and size, with a shared metric helper for row/cell dimensions.
+Its renderer may round fractional row heights to logical pixels. Pi inherits the terminal renderer.
+The current terminal API has no atomic identity-check-and-send operation.
+
+After choosing a frontend, remove the other frontend and its code.
+[Implementation and checks](scripts/input/README.md).

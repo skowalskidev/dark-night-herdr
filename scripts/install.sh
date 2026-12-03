@@ -9,6 +9,10 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 . "$root/scripts/look.sh"
 H="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 mode="${1:-install}"
+case "$mode" in
+  --input-trial) exec python3 "$root/scripts/input/install.py" install --app-home "$H" ;;
+  --check-input-trial) exec python3 "$root/scripts/input/install.py" check --app-home "$H" ;;
+esac
 stamp="$(date +%Y%m%d%H%M%S)"
 drift=0 changed=0
 say() { printf 'dark-night: %s\n' "$*"; }

@@ -1,0 +1,326 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+import test from "node:test";
+import { sourceAgent } from "../input-target.js";
+import { createDelivery, recoveryDraft } from "../input-delivery.js";
+import { createSkillIndex } from "../skill-index.js";
+import { frameStyle } from "../styles.js";
+
+const code = fs.readFileSync(new URL("main.js", import.meta.url), "utf8")
+  .replace(/^import .*;$/gm, "").replaceAll("export function ", "function ")
+  .replace("export default class ", "class ");
+const wait = () => new Promise(resolve => setImmediate(resolve));
+
+function fixture(command = null) {
+  let expected = "t1", text = "", range = { start: 0, end: 0 };
+  const tasks = [], sends = [], callbacks = {}, commands = [];
+  const context = vm.createContext({ View: class {}, VirtualListScrollHandle: { new: () => ({ scroll_to_item() {} }) }, sourceAgent, createDelivery, recoveryDraft, createSkillIndex,
+    checking: () => command === null,
+    nextCommand: () => { if (command) { const value = command; command = ""; return Promise.resolve(value); } return new Promise(() => {}); },
+    run: (...args) => commands.push(args), props: () => ({ root: "/fixture" }),
+    agents: () => [{ space: expected, tab: expected, address: expected }],
+    focused: () => ({ space: expected, tab: expected, terminal: expected }),
+    TextareaState: { new: () => ({ value: () => text, selected_range: () => range,
+      set_value(v) { text = v; callbacks.change?.(); }, set_selected_range(v) { range = v; },
+      set_auto_grow() {}, set_soft_wrap() {}, focus() {}, on(key, fn) { callbacks[key] = fn; } }) } });
+  vm.runInContext(code + "\nglobalThis.Inline = InlineInput;", context);
+  const cx = { notify() {}, focus_handle() {}, bind_keys() {}, timer: { after() {}, every() {} },
+    sleep: () => new Promise(() => {}), spawn(fn) { const promise = Promise.resolve().then(() => fn(cx)); tasks.push(promise); } };
+  const app = new context.Inline();
+  app.init({}, cx);
+  app.request = async (action, target, payload) => {
+    if (action === "history") return { history: [] };
+    if (action === "skills") return { skills: [{name: "tools:verify", description: "Verify the result"}, {name: "tools:work-full", description: "Detailed workflow"}] };
+    if (action === "preview") return { attachments: [] };
+    if (action === "send") return new Promise((res, rej) => sends.push({ target, ...payload, res, rej }));
+    throw Error(action);
+  };
+  app.poll();
+  return { app, sends, commands, changeTarget(value) { expected = value; app.poll(); },
+    type(v) { app.field.set_selected_range({ start: v.length, end: v.length }); app.field.set_value(v); }, value: () => text };
+}
+
+test("only explicit submissions send; an ack preserves later typing and queued entries keep their target", async () => {
+  const f = fixture();
+  f.type("one");
+  assert.equal(f.sends.length, 0);
+  f.app.submit();
+  f.type("two");
+  f.app.submit();
+  f.type("three");
+  await wait();
+  assert.equal(f.sends.length, 1);
+  f.changeTarget("t2");
+  f.type("other terminal");
+  f.sends[0].res({ sent: true }); await wait();
+  assert.equal(f.sends[1].target, "t1");
+  assert.equal(f.sends[1].text, "two");
+  f.sends[1].res({ sent: true }); await wait();
+  assert.equal(f.value(), "other terminal");
+  f.changeTarget("t1");
+  assert.equal(f.value(), "three");
+});
+
+test("a failed delivery restores failed, queued and edited drafts without retries", async () => {
+  const f = fixture();
+  f.type("first"); f.app.submit();
+  f.type("second"); f.app.submit();
+  f.type("editing");
+  await wait();
+  f.sends[0].rej(Error("unconfirmed")); await wait();
+  assert.equal(f.value(), "first\nsecond\nediting");
+  assert.equal(f.sends.length, 1);
+  assert.equal(f.app.session("t1").message, "unconfirmed");
+});
+
+test("cached native completion and acceptance preserve preceding text and chain without a subprocess", async () => {
+  const f = fixture();
+  await f.app.index.start();
+  f.app.request = () => { throw Error("Typing must not invoke a subprocess"); };
+  f.type("please /verify");
+  assert.equal(f.app.items[0].value, "tools:verify");
+  assert.equal(f.app.items[0].description, "Verify the result");
+  f.app.accept();
+  assert.equal(f.value(), "please /tools:verify ");
+  f.type(f.value() + "/full");
+  f.app.accept();
+  assert.equal(f.value(), "please /tools:verify /tools:work-full ");
+  assert.equal(f.sends.length, 0);
+});
+
+test("an in-flight paste stays on its source tab and never submits", async () => {
+  const f = fixture();
+  let resolve;
+  f.app.request = async action => action === "history" ? { history: [] } : new Promise(r => { resolve = r; });
+  f.type("original");
+  f.app.import("paste");
+  f.app.submit();
+  f.changeTarget("t2"); f.type("another draft");
+  await wait();
+  resolve({ attachments: [{ path: "/fixture/image", name: "image.png" }] }); await wait();
+  assert.equal(f.value(), "another draft");
+  assert.equal(f.sends.length, 0);
+  f.changeTarget("t1");
+  assert.equal(f.app.session("t1").draft.attachments.length, 1);
+});
+
+test("native submit restores a replaced selection and preserves all surrounding newlines", async () => {
+  const f = fixture();
+  f.type("one\ntwo\n\n");
+  f.type("one\n\n\n\n");
+  f.app.field.set_selected_range({ start: 5, end: 5 });
+  f.app.nativeSubmit({ shift: false });
+  await wait();
+  assert.equal(f.sends[0].text, "one\ntwo\n\n");
+  assert.equal(f.value(), "");
+});
+
+test("Shift+Enter and multiline paste preserve text until submission", async () => {
+  const f = fixture();
+  f.type("first\nsecond\n");
+  f.app.nativeSubmit({ shift: true });
+  await wait();
+  assert.equal(f.sends.length, 0);
+  assert.equal(f.value(), "first\nsecond\n");
+});
+
+test("footer uses the textarea's measured height for empty and wrapped drafts", () => {
+  const sizes = [];
+  const context = vm.createContext({ View: class {}, props: () => ({ layoutNodeId: "message" }),
+    settings: () => ({ zoom: 1, font_size: 13, terminal_line_height: 1.2 }),
+    run: (_, { px }) => sizes.push(px) });
+  vm.runInContext(code + "\nglobalThis.Inline = InlineInput;", context);
+  const app = new context.Inline();
+  Object.assign(app, { sessions: new Map(), cx: { notify() {} }, rowHeight: 20.5 });
+  for (const height of [21, 84, 84, 21]) {
+    app.intrinsicHeight = height;
+    app.fitFooter();
+  }
+  assert.deepEqual(sizes, [40, 96, 40]);
+});
+
+test("reported font changes refresh metrics and a recovered helper clears its own error", async () => {
+  let size = 13, failure = true, count = 0;
+  const context = vm.createContext({ View: class {}, props: () => ({ layoutNodeId: "message" }),
+    settings: () => ({ font_family: "Fixture", font_size: size, zoom: 1 }),
+    window: { bounds: () => ({ x: 0, y: 0, width: 720, height: 480 }) } });
+  vm.runInContext(code + "\nglobalThis.Inline = InlineInput;", context);
+  const app = new context.Inline();
+  const state = { message: "" };
+  Object.assign(app, { target: "t1", sessions: new Map([["t1", state]]),
+    cx: { notify() {}, spawn(fn) { void fn(); } },
+    async request() { count++; if (failure) throw Error("unavailable"); return { row_height: size + 7.5 }; }
+  });
+  app.refreshMetrics(); await wait();
+  assert.equal(state.message, "unavailable");
+  failure = false; app.measureAfter = 0; app.refreshMetrics(); await wait();
+  assert.equal(state.message, "");
+  assert.equal(app.rowHeight, 20.5);
+  app.measureAfter = 0; app.refreshMetrics(); await wait();
+  assert.equal(count, 2);
+  size = 15; app.measureAfter = 0; app.refreshMetrics(); await wait();
+  assert.equal(app.rowHeight, 22.5);
+});
+
+test("layout paste command preserves the sibling terminal and imports only in the focused field", async () => {
+  const terminal = fixture("paste");
+  let captures = 0;
+  terminal.app.import = () => { captures++; };
+  await wait();
+  assert.deepEqual(terminal.commands, [["terminal.paste"]]);
+  assert.equal(captures, 0);
+  const field = fixture("paste");
+  field.app.fieldFocused = true;
+  field.app.import = () => { captures++; };
+  await wait();
+  assert.deepEqual(field.commands, []);
+  assert.equal(captures, 1);
+});
+
+test("overlapping paste hooks consume the clipboard once while file drops remain independent", async () => {
+  const f = fixture();
+  const calls = [], releases = [];
+  f.app.request = (action, _, payload) => { if (action === "history") return Promise.resolve({ history: [] }); if (action === "preview") return Promise.resolve({ attachments: [] }); calls.push(action); return new Promise(resolve => releases.push(resolve)); };
+  f.app.import("paste");
+  f.app.import("paste");
+  await wait();
+  assert.deepEqual(calls, ["paste"]);
+  releases.shift()({ attachments: [{ path: "/fixture/a", name: "a.png" }] });
+  await wait();
+  f.app.import("paste");
+  await wait();
+  assert.deepEqual(calls, ["paste", "paste"]);
+  f.app.import("attach", ["/fixture/drop.png"]);
+  await wait();
+  assert.deepEqual(calls, ["paste", "paste", "attach"]);
+  releases.shift()({ attachments: [] });
+  releases.shift()({ attachments: [{ path: "/fixture/drop.png", name: "drop.png" }] });
+  await wait();
+  assert.equal(f.app.session("t1").imports, 0);
+  assert.equal(f.app.session("t1").draft.attachments.length, 2);
+});
+
+
+test("thumbnail metadata is fetched once per path and never changes the submitted original", async () => {
+  const f = fixture(), state = f.app.session("t1");
+  const original = {path: "/fixture/owned/original.png", name: "original.png"};
+  state.draft.attachments = [original];
+  let reads = 0;
+  const send = f.app.request;
+  f.app.request = async (action, target, payload) => {
+    if (action !== "preview") return send(action,target,payload);
+    reads++;
+    assert.equal(payload.attachments[0],original.path);
+    return {attachments:[{...original,thumbnail:"/fixture/owned/previews/small.png",thumbnail_asset:"data/native-input-previews/t1/small.png",preview_asset:"data/native-input-previews/t1/large.png",width:256,height:128}]};
+  };
+  f.app.loadPreviews(); f.app.loadPreviews(); await wait();
+  f.app.loadPreviews(); await wait();
+  assert.equal(reads,1);
+  assert.equal(state.draft.attachments[0].path,original.path);
+  assert.equal(f.app.previews.get(original.path).thumbnail,"/fixture/owned/previews/small.png");
+  f.app.submit(); await wait();
+  assert.equal(f.sends[0].attachments[0].path,original.path);
+});
+
+test("removing a thumbnail changes only its recipient draft and leaves later sends explicit", () => {
+  const f=fixture();
+  f.app.session("t1").draft.attachments=[{path:"/fixture/a"},{path:"/fixture/b"}];
+  f.changeTarget("t2");
+  f.app.session("t2").draft.attachments=[{path:"/fixture/a"}];
+  f.app.removeAttachment("t1","/fixture/a");
+  assert.deepEqual(Array.from(f.app.session("t1").draft.attachments,x=>x.path),["/fixture/b"]);
+  assert.equal(f.app.session("t2").draft.attachments.length,1);
+  assert.equal(f.sends.length,0);
+});
+
+test("thumbnail and preview bounds preserve portrait and landscape aspect ratios", () => {
+  const context=vm.createContext({View:class{}});
+  vm.runInContext(code+"\nglobalThis.fit=imageSize;",context);
+  assert.deepEqual({...context.fit({width:400,height:200},64,64)},{width:64,height:32});
+  assert.deepEqual({...context.fit({width:200,height:400},64,64)},{width:32,height:64});
+  assert.deepEqual({...context.fit({width:400,height:200},640,480)},{width:640,height:320});
+});
+
+
+test("background catalog refresh cannot reopen suggestions after the field blurs", async () => {
+  const f=fixture();
+  await f.app.index.start();
+  f.app.fieldFocused=true;
+  f.type("please /verify");
+  assert.equal(f.app.items.length,1);
+  f.app.fieldFocused=false;
+  f.app.dismiss();
+  await f.app.index.refresh();
+  assert.equal(f.app.items.length,0);
+  assert.equal(f.value(),"please /verify");
+});
+
+
+test("image preview and remove controls use the native element API and private normalized derivatives", () => {
+  const nodes=[];
+  function element(kind,path) {
+    const node={kind,path,children:[]}; nodes.push(node);
+    for (const method of ["id","w","h","flex_none","flex","items_center","justify_center","rounded","overflow_hidden","bg","cursor_pointer","tooltip","accessibility_label","text_size","text_color","truncate","gap","p","items_start"]) {
+      node[method]=function(value) {this[method+"Value"]=value;return this;};
+    }
+    node.child=function(value){this.children.push(value);return this;};
+    node.trigger=function(value){this.triggerNode=value;return this;};
+    node.content=function(value){this.contentNode=value;return this;};
+    node.on_click=function(fn){this.click=fn;return this;};
+    return node;
+  }
+  const context=vm.createContext({View:class{},div:()=>element("div"),image:path=>element("image",path),
+    h_flex:()=>element("row"),v_flex:()=>element("column"),Button:{new:key=>{const node=element("button");node.key=key;return node;}},
+    HoverCard:{new:()=>element("hover")},window:{bounds:()=>({width:1200,height:800})}});
+  vm.runInContext(code+"\nglobalThis.Inline=InlineInput;",context);
+  const app=new context.Inline(), original="/fixture/owned/original.jpg";
+  Object.assign(app,{target:"t1",previews:new Map([[original,{thumbnail:"/fixture/owned/previews/small.png",preview:"/fixture/owned/previews/large.png",thumbnail_asset:"data/native-input-previews/t1/small.png",preview_asset:"data/native-input-previews/t1/large.png",width:256,height:128}]])});
+  let removed, opened;
+  app.openImage=(target,path)=>{opened={target,path};};
+  app.removeAttachment=(target,path)=>{removed={target,path};};
+  app.attachment({path:original,name:"original.jpg"},{raised:"#222",popover:"#111"},1);
+  assert.deepEqual(nodes.filter(n=>n.kind==="image").map(n=>n.path),["data/native-input-previews/t1/small.png","data/native-input-previews/t1/large.png"]);
+  const small=nodes.find(n=>n.kind==="image");
+  assert.equal(small.wValue,64); assert.equal(small.hValue,32); assert.equal(small.roundedValue,4);
+  const button=nodes.find(n=>n.kind==="button"&&n.key.startsWith("remove-"));
+  assert.deepEqual(button.children,["×"]);
+  let stopped=false;
+  button.click(null,{stop_propagation(){stopped=true;}});
+  assert.equal(stopped,true);
+  assert.deepEqual(removed,{target:"t1",path:original});
+  assert.ok(nodes.some(n=>n.kind==="hover"));
+  nodes.find(n=>n.kind==="button"&&n.key.startsWith("thumbnail-")).click(null,{stop_propagation(){}});
+  assert.deepEqual(opened,{target:"t1",path:original});
+});
+
+
+test("field outline resolves pane radius and live focused tokens in light and dark themes", () => {
+  const pane={radius:10,border:{width:1,color:"border"},focus:{width:1,color:"accent"}};
+  for(const colors of [{border:"#444444",accent:"#b0c8ff",input:"#111111",background:"#000000",foreground:"#c4c6cc",muted:"#999999"},{border:"#777777",accent:"#274c99",input:"#ffffff",background:"#fafafa",foreground:"#000000",muted:"#444444"}]) {
+    assert.deepEqual(frameStyle(colors,pane,false),{border:colors.border,background:colors.background,foreground:colors.foreground,muted:colors.muted,radius:10});
+    assert.deepEqual(frameStyle(colors,pane,true),{border:colors.accent,background:colors.background,foreground:colors.foreground,muted:colors.muted,radius:10});
+  }
+  assert.equal(frameStyle({border:"#444444"},{radius:14},false).radius,14);
+});
+
+test("full-image click opens only its original file through macOS without submitting", async () => {
+  const calls=[],tasks=[];
+  const context=vm.createContext({View:class{},exec:async(...args)=>{calls.push(args);return{code:0};}});
+  vm.runInContext(code+"\nglobalThis.Inline=InlineInput;",context);
+  const app=new context.Inline();app.cx={spawn(fn){tasks.push(fn());}};
+  app.openImage("t1","/fixture/original image.png");
+  await Promise.all(tasks);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0][0],"/usr/bin/open");
+  assert.deepEqual(Array.from(calls[0][1]),["/fixture/original image.png"]);
+});
+
+
+test("terminal background remains the source while field text stays readable in mixed palettes",()=>{
+ const colors={background:"#000000",foreground:"#000000",accent_foreground:"#ffffff",muted:"#444444",border:"#808080",accent:"#000080"};
+ const frame=frameStyle(colors,{radius:10},true);
+ assert.equal(frame.background,colors.background);
+ assert.equal(frame.foreground,colors.accent_foreground);
+ assert.equal(frame.muted,colors.accent_foreground);
+});
