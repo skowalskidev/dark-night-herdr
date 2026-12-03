@@ -6,7 +6,9 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import stat
 import sys
+from datetime import datetime, timezone
 import tempfile
 
 from backend import input_state
@@ -32,6 +34,26 @@ def bindings(current):
     return keys
 
 
+def replace_with_backup(new, target):
+    if target.exists():
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+        with target.open("rb") as source, tempfile.NamedTemporaryFile(
+            dir=target.parent, prefix=f"{target.name}.bak.{stamp}.", delete=False
+        ) as backup:
+            shutil.copyfileobj(source, backup)
+    new.replace(target)
+
+
+def owned_entry(path, kind):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if not kind(info.st_mode) or info.st_uid != os.getuid():
+        raise ValueError("Unsafe helper cache entry.")
+    return info
+
+
 def install(home, *, check=False):
     """A check performs no writes. Compile helpers atomically in the private XDG cache."""
     node = shutil.which("node")
@@ -49,10 +71,13 @@ def install(home, *, check=False):
         expected[keyfile] = (json.dumps(desired, indent=2) + "\n").encode()
     drift = [path for path, data in expected.items() if not path.is_file() or path.read_bytes() != data]
     cache = input_state(create=False) / "bin"
+    for directory in (cache.parent.parent, cache.parent, cache):
+        owned_entry(directory, stat.S_ISDIR)
     builds = []
     for name, filename in BINARIES.items():
         helper, source = cache / name, ROOT / "scripts/input" / filename
-        if not helper.is_file() or not os.access(helper, os.X_OK) or helper.stat().st_mtime_ns < source.stat().st_mtime_ns:
+        info = owned_entry(helper, stat.S_ISREG)
+        if not info or stat.S_IMODE(info.st_mode) != 0o700 or info.st_mtime_ns < source.stat().st_mtime_ns:
             builds.append((helper, source))
     if check:
         if drift or builds:
@@ -69,12 +94,16 @@ def install(home, *, check=False):
                 compiled = Path(tmp) / helper.name
                 subprocess.run(["xcrun", "swiftc", "-parse-as-library", str(source), "-o", str(compiled)], check=True)
                 compiled.chmod(0o700)
-                compiled.replace(helper)
+                if helper.exists() and helper.read_bytes() == compiled.read_bytes():
+                    helper.chmod(0o700)
+                    os.utime(helper, None)
+                else:
+                    replace_with_backup(compiled, helper)
     for path in drift:
         path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
             tmp.write(expected[path])
-        Path(tmp.name).replace(path)
+        replace_with_backup(Path(tmp.name), path)
     if drift or builds:
         subprocess.run(["herdr-app", "check", str(destination)], check=True,
                        env=dict(os.environ, HERDR_APP_HOME=str(home)), stdout=sys.stderr)

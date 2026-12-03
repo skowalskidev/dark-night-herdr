@@ -36,6 +36,10 @@ class InputInstallationTests(unittest.TestCase):
             profile.mkdir()
             keys = profile / "keys.json"
             keys.write_text('{"terminal":{"cmd-v":"terminal.paste"},"layout:other":{"cmd-k":"keep"}}')
+            original_keys = keys.read_bytes()
+            module = profile / "mods" / install.MOD / "main.js"
+            module.parent.mkdir(parents=True)
+            module.write_bytes(b"previous module")
             custom_state = profile / "layouts/.state/dark-night.json"
             custom_state.parent.mkdir(parents=True)
             custom_state.write_text('{"theme":"keep","nodes":{"sidebar":{"size":{"px":320}}}}')
@@ -49,11 +53,20 @@ class InputInstallationTests(unittest.TestCase):
             with patch.dict(os.environ, XDG_STATE_HOME=str(state)), patch.object(install.subprocess, "run") as run:
                 with self.assertRaises(ValueError):
                     install.install(profile, check=True)
-                self.assertFalse((profile / "mods").exists())
+                self.assertEqual(list(profile.rglob("*.bak.*")), [])
+                self.assertEqual(module.read_bytes(), b"previous module")
                 self.assertTrue(install.install(profile))
                 self.assertFalse(install.install(profile))
                 self.assertFalse(install.install(profile, check=True))
                 run.assert_called_once()
+                backups = list(profile.rglob("*.bak.*"))
+                self.assertCountEqual([p.read_bytes() for p in backups], [original_keys, b"previous module"])
+                self.assertTrue(all(p.stat().st_mode & 0o777 == 0o600 for p in backups))
+                helper = cache / "clipboard"
+                helper.unlink()
+                helper.symlink_to(cache / "font-metrics")
+                with self.assertRaisesRegex(ValueError, "Unsafe helper"):
+                    install.install(profile, check=True)
             self.assertEqual(json.loads(keys.read_text()), {
                 "terminal":{}, "global":{"cmd-v":"terminal.paste"}, "layout:other":{"cmd-k":"keep"},
                 "layout:dark-night":{"cmd-v":"dark-night-input.paste","cmd-shift-j":"dark-night-input.focus"}})
