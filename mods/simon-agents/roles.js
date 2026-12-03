@@ -37,18 +37,3 @@ export async function followRoles(api, set) {
     try { await api.watchFolder(file.slice(0, file.lastIndexOf("/"))); } catch { set([]); return; }
   }
 }
-
-// Who pings Simon: a top-level agent (no parent terminal) in a role's space. Sub-agents a role agent
-// starts share its space but are workers. With no roles file every top-level agent pings, as stock Herdr.
-export function pings(roles, agent, children) {
-  if (!agent || children.has(agent.address)) return false;
-  return roles.length === 0 || roleFor(roles, agent.space_name) !== null;
-}
-
-// A status change worth a ping, as Herdr itself sounds one: the agent finished while the person wasn't
-// looking (done) or needs them (blocked). A finish they watched (working -> idle) stays quiet, as in Herdr.
-export function pingFor(before, now) {
-  if (now === "blocked" && before !== "blocked") return "blocked";
-  if (now === "done" && before !== "done") return "done";
-  return null;
-}

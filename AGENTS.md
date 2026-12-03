@@ -1,8 +1,7 @@
 # Install Dark Night for Herdr (instructions for coding agents)
 
 You are installing the Dark Night look into the person's [Herdr](https://herdr.dev) app: the theme, the
-`simon` layout and its font, three mods (role marks and a Team section in the sidebar, remote tags, quiet
-workers) and the sounds setting. Every step is safe to run twice: `scripts/install.sh` leaves a file that
+`simon` layout and its font, sidebar mods (role marks, a Team section and remote tags). Notifications and sounds remain Herdr defaults. Every step is safe to run twice: `scripts/install.sh` leaves a file that
 is already right alone and saves one that differs as `<file>.bak.<time>` before replacing it. Tell the
 person what changed.
 
@@ -37,8 +36,7 @@ layout with the `dark-night` theme.
 ## 4. Name the role spaces
 
 The sidebar marks two spaces and keeps them in a **Team** section at the top: the one named
-`Orchestrator` (crown) and the one named `Reviewer` (eye). Only those two sound when they finish or need
-the person; other agents stay quiet. Ask the person which of their spaces play those roles, then edit
+`Orchestrator` (crown) and the one named `Reviewer` (eye). Notifications use Herdr’s shipped renderer and bundled sounds for all agents. Ask the person which of their spaces play those roles, then edit
 `$HERDR_HOME/agent-roles.json` so each `space` matches the space name exactly. Herdr picks the change up
 live.
 
@@ -54,6 +52,6 @@ Expect `exit 0` and `"errors": []`. Report the files installed, any `.bak` files
 ## Uninstall
 
 1. In Herdr's Settings, pick another layout and theme.
-2. Remove `mods/simon-spaces`, `mods/simon-agents`, `mods/simon-toast`, `layouts/simon.json`,
-   `themes/dark-night.json`, `sounds/` and `agent-roles.json` from `$HERDR_HOME`.
-3. Copy the newest `settings.json.bak.*` back over `settings.json` (it restores Herdr's own alert sounds).
+2. Remove `mods/simon-spaces`, `mods/simon-agents`, `layouts/simon.json`,
+   `themes/dark-night.json` and `agent-roles.json` from `$HERDR_HOME`.
+3. Copy the newest `settings.json.bak.*` back over `settings.json`.

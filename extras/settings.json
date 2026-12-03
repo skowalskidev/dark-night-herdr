@@ -3,10 +3,5 @@
   "font_size": 13,
   "font_weight": 500,
   "font_ligatures": false,
-  "terminal_line_height": 1.2,
-  "sounds": {
-    "enabled": true,
-    "done": "sounds/silent.mp3",
-    "blocked": "sounds/silent.mp3"
-  }
+  "terminal_line_height": 1.2
 }

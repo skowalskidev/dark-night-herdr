@@ -1,24 +1,21 @@
 --- a/main.js
 +++ b/main.js
-@@ -2,8 +2,16 @@
+@@ -2,8 +2,12 @@
  
  import { View, div, image, svg } from "gpui-kit";
  import { v_flex, h_flex } from "gpui-base";
 -import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
-+import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, watchFolder, readTextFile, home, appHome, playSound } from "herdr";
-+import { roleFor, followRoles, pings, pingFor } from "./roles.js";
- 
+-
++import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, watchFolder, readTextFile, home, appHome } from "herdr";
++import { roleFor, followRoles } from "./roles.js";
++
 +// Agent roles get the remote cloud's treatment (see simon-spaces): role colour + icon, from the config's one source.
 +let roles = [];   // set by followRoles from init
 +const roleOf = name => roleFor(roles, name);
-+// Herdr's own attention sounds (herdr-app assets/sounds, Apache-2.0); settings.json silences the built-in
-+// ones so workers stay quiet.
-+const PING_SOUND = { done: "sounds/herdr-done.mp3", blocked: "sounds/herdr-blocked.mp3" };
-+
  function find(node, id) {
    if (node?.id === id) return node;
    for (const child of node?.children ?? []) {
-@@ -51,6 +59,11 @@
+@@ -51,6 +55,11 @@
    return (tab.name === prog || !tab.named) && telling ? live : tab.name;
  }
  const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
@@ -30,7 +27,7 @@
  // A sub-agent without a pane isn't in agents(): its raw word, error counting as
  // blocked. It's never done: it reports to its parent, and the parent's done is the news.
  // A kept sub-agent (one with a pane) is in agents() too: it keeps its own status, done included.
-@@ -64,6 +77,7 @@
+@@ -64,6 +73,7 @@
    { id: "grouped", label: "Grouped by space", icon: "layers" },
  ];
  const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[0];
@@ -38,40 +35,15 @@
  const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
  const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working" };
  
-@@ -84,6 +98,8 @@
+@@ -84,6 +94,7 @@
  export default class Agents extends View {
    init(_props, cx) {
      if (props()?.sortMenu) return;
 +    cx.spawn(async (cx) => followRoles({ home, appHome, readTextFile, watchFolder }, (r) => { roles = r; cx.notify(); }));
-+    this.pinged = null;   // address -> last status, for role-agent pings (see ping())
      this.folded = new Set();
      // Each agent's last state and when it changed (ms), kept across restarts.
      try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}"); } catch { this.changed = {}; }
-@@ -97,6 +113,23 @@
- 
-   // Stamps agents whose state changed. Done and idle count as one: looking at a
-   // finished agent turns done into idle, and looking isn't the agent doing anything.
-+  // Sound a role agent (Orchestrator, Reviewer; not their sub-agents) as Herdr sounds any agent: when it
-+  // finishes while Simon isn't looking or needs him. Workers never sound; their toasts are hidden by
-+  // simon-toast and Herdr's built-in sounds are silent (settings.json).
-+  ping(list) {
-+    if (props()?.sortMenu) return;
-+    const first = this.pinged === null;
-+    const before = this.pinged ?? {};
-+    this.pinged = Object.fromEntries(list.map((a) => [a.address, a.status]));
-+    if (first) return;
-+    const children = new Set(terminals().filter((t) => t.parent).map((t) => t.address));
-+    for (const a of list) {
-+      const kind = pingFor(before[a.address], a.status);
-+      if (!kind || !pings(roles, a, children)) continue;
-+      playSound(PING_SOUND[kind]);
-+    }
-+  }
-+
-   track(list, now) {
-     let dirty = false;
-     for (const a of list) {
-@@ -187,6 +220,7 @@
+@@ -187,6 +198,7 @@
      const st = kidStatus(k, this.listed);
      const pic = icon(k.program, 14, t.foreground);
      const on = k.address === shown;
@@ -79,7 +51,7 @@
      return h_flex()
        .id(`sub-${k.address}`)
        .pl(39)
-@@ -205,6 +239,7 @@
+@@ -205,6 +217,7 @@
          .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
        .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
        .child(div().flex_1().truncate().text_color(on ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.address))
@@ -87,15 +59,7 @@
        .child(this.status(t, { status: st }, compact));
    }
  
-@@ -231,6 +266,7 @@
-     const shown = focused()?.agent;
-     const now = Date.now();
-     this.track(list, now);
-+    this.ping(list);
-     // A kept sub-agent (one with a pane) is in agents() too: where a tree shows
-     // it, it gets no row of its own, unless it's pinned.
-     const nested = new Set(collapsed ? [] : list.flatMap((a) => this.tree(all, a.address).map((s) => s.t.address)));
-@@ -243,9 +279,13 @@
+@@ -243,9 +256,13 @@
      const urgency = new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...this.tree(all, a.address).map((s) => kidRank(s.t)))]));
      const rankOf = (a) => urgency.get(a.address);
      if (byPriority) list = [...list].sort((x, y) => rankOf(y) - rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq);
@@ -112,7 +76,7 @@
      setAgentOrder(list.map((a) => a.address));
  
      const withKids = (a, i) => {
-@@ -303,8 +343,8 @@
+@@ -303,8 +320,8 @@
      const row = (a, i, subs = []) => {
        const pic = icon(a.program, 16, t.foreground);
        const more = detail.get(a.address);
@@ -123,7 +87,7 @@
        if (collapsed) {
          return h_flex()
            .id(`ag-${a.address}`)
-@@ -343,7 +383,7 @@
+@@ -343,7 +360,7 @@
          .child(svg(`mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`).size(13));
        // Under a space header the space goes without saying; an automatic tab number says nothing.
        // Without a space header above (priority, pinned) the row names its space.
@@ -132,7 +96,7 @@
        const name = full ? a.space_name || label(a) : more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
        return h_flex()
          .id(`ag-${a.address}`)
-@@ -369,9 +409,10 @@
+@@ -369,9 +386,10 @@
              cx.notify();
            })).child(pic)))
          .child(h_flex().flex_1().min_w(0).gap(5).items_center()
@@ -145,7 +109,7 @@
          .when(subs.length > 0, el => el.child(fold(a, subs)))
          .when(this.hovered === a.address, el => el.child(pin))
          .when(this.hovered !== a.address && Boolean(when), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - when))))
-@@ -380,7 +421,10 @@
+@@ -380,7 +398,10 @@
  
      // Groups in list order: spaces (grouped) or priority sections. Agents of a
      // space are next to each other in agents(), so neighbours make a group.
@@ -157,7 +121,7 @@
      for (const a of rest) {
        const r = rankOf(a) || RANK.idle;
        const id = byPriority ? `sec-${r}` : `sp-${a.space}`;
-@@ -391,6 +435,7 @@
+@@ -391,6 +412,7 @@
      // A group's header; it folds the group. Folded, it says how many and the most urgent state.
      const header = (g) => {
        const open = !this.folded.has(g.id);
@@ -165,7 +129,7 @@
        const top = g.members.reduce((m, a) => ((RANK[a.status] ?? 0) > (RANK[m] ?? 0) ? a.status : m), null);
        return h_flex()
          .id(g.id)
-@@ -408,7 +453,8 @@
+@@ -408,7 +430,8 @@
            open ? this.folded.add(g.id) : this.folded.delete(g.id);
            cx.notify();
          })
