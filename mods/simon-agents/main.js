@@ -4,6 +4,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, watchFolder, readTextFile, home, appHome } from "herdr";
 import { roleFor, followRoles } from "./roles.js";
+import { countMachines, machineOf } from "./counts.js";
 
 // Agent roles get the remote cloud's treatment (see simon-spaces): role colour + icon, from the config's one source.
 let roles = [];   // set by followRoles from init
@@ -55,9 +56,16 @@ function title(tab, l) {
   return (tab.name === prog || !tab.named) && telling ? live : tab.name;
 }
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
-// The machine an agent is on (`vps/t7` is on vps), or null on this computer. Every row that is not here
-// says where it is with the same tag, sub-agents too: a child row inherits nothing from its parent's row.
-const machineOf = (addr) => (addr.includes("/") ? addr.split("/")[0] : null);
+// Both badges refer to the exact rows represented by the original counter.
+function machineCounts(t, records) {
+  const { local, remote } = countMachines(records);
+  return h_flex().flex_none().gap(4).items_center()
+    .tooltip(`${local} local, ${remote} cloud`)
+    .when(local > 0, el => el.child(h_flex().gap(2).items_center()
+      .child(svg("mods/workspace-chrome/monitor.svg").size(11).flex_none()).child(String(local))))
+    .when(remote > 0, el => el.child(h_flex().gap(2).items_center().text_color(t.remote ?? t.accent)
+      .child(svg("mods/simon-spaces/cloud.svg").size(11).flex_none()).child(String(remote))));
+}
 const machineTag = (t, machine) => h_flex().flex_none().gap(3).items_center().text_size(10).text_color(t.remote ?? t.accent)
   .child(svg("mods/simon-spaces/cloud.svg").size(11)).child(machine);
 // A sub-agent without a pane isn't in agents(): its raw word, error counting as
@@ -198,7 +206,7 @@ export default class Agents extends View {
     const st = kidStatus(k, this.listed);
     const pic = icon(k.program, 14, t.foreground);
     const on = k.address === shown;
-    const machine = machineOf(k.address);
+    const machine = machineOf(k);
     return h_flex()
       .id(`sub-${k.address}`)
       .pl(39)
@@ -295,7 +303,7 @@ export default class Agents extends View {
           cx.notify();
         })
         .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none())
-        .when(!open, (el) => el.child(String(subs.length)));
+        .when(!open, (el) => el.child(machineCounts(t, subs.map(s => s.t))));
     };
 
     // A row reads "space \u00b7 detail": the detail is a tab someone named or the
@@ -320,7 +328,7 @@ export default class Agents extends View {
     const row = (a, i, subs = []) => {
       const pic = icon(a.program, 16, t.foreground);
       const more = detail.get(a.address);
-      const machine = machineOf(a.address);
+      const machine = machineOf(a);
       const role = roleOf(a.space_name);
       if (collapsed) {
         return h_flex()
@@ -432,7 +440,7 @@ export default class Agents extends View {
         })
         .child(div().truncate().text_color(t[g.status] ?? (role ? t[role] ?? t.accent : t.dim)).child(g.label))
         .when(Boolean(role), (el) => el.child(svg(`mods/simon-spaces/${role}.svg`).size(11).flex_none().text_color(t[role] ?? t.accent)))
-        .when(byPriority || !open, (el) => el.child(div().text_color(t.dim).child(String(g.members.length))))
+        .when(byPriority || !open, (el) => el.child(div().text_color(t.dim).child(machineCounts(t, g.members))))
         .child(div().flex_1())
         .when(!open, (el) => el
           .when(!byPriority && top && top !== "idle", (el) => el.child(this.status(t, { status: top }, true)))

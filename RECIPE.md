@@ -80,7 +80,7 @@ pastels (rose `#dc8c95`, sage `#a6bd91`, sand `#d8be87`, steel `#96b2d7`, lilac 
   names in `remote`. Runs `git` and `hc machine ls` (as the shipped mod does).
 - **`mods/simon-agents/`**, `mod.clone` of `agents`: the Team section first in the order handed to
   `setAgentOrder`, role colour and icon on Team rows and role space headers, the cloud and machine tag on
-  every remote row (sub-agents too).
+  every remote row (sub-agents too). Folded worker rows split their live descendants by local monitor and cloud; section counts split their existing member rows the same way. Empty categories appear only in the tooltip.
 - **`roles.js`**, one copy in each mod folder: finds the roles file (`settings.json` `agent_roles`, `~/`
   allowed, relative to Herdr's folder; else `agent-roles.json`), parses
   `{"roles": [{"role": "orchestrator", "space": "Orchestrator"}, {"role": "reviewer", "space": "Reviewer"}]}`

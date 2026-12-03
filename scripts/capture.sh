@@ -21,7 +21,8 @@ for pair in $LOOK_MODS; do
   [ "$new" = "$(cat "$root/mods/$to.patch" 2>/dev/null)" ] || { printf '%s\n' "$new" > "$root/mods/$to.patch"; echo "mods/$to.patch"; }
   [ -f "$H/mods/$to/roles.js" ] && ! cmp -s "$H/mods/$to/roles.js" "$root/mods/roles.js" \
     && { cp "$H/mods/$to/roles.js" "$root/mods/roles.js"; echo "mods/roles.js"; }
-  # The whole mod, as a layout share carries it (Herdr's editor helpers gpui-kit.d.ts and jsconfig.json left out).
+  # LOOK_FILES above captures mod-specific assets and helpers (including the agents count helper).
+  # Capture the remaining files common to both gallery mods.
   for f in main.js mod.json roles.js; do
     [ -f "$H/mods/$to/$f" ] || continue
     mkdir -p "$root/mods/$to"
