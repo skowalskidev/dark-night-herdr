@@ -80,7 +80,7 @@ pastels (rose `#dc8c95`, sage `#a6bd91`, sand `#d8be87`, steel `#96b2d7`, lilac 
   names in `remote`. Runs `git` and `hc machine ls` (as the shipped mod does).
 - **`mods/simon-agents/`**, `mod.clone` of `agents`: the Team section first in the order handed to
   `setAgentOrder`, role colour and icon on Team rows and role space headers, the cloud and machine tag on
-  every remote row (sub-agents too).
+  every remote row (sub-agents too). Expanded and folded parent rows split their live descendants by local monitor and cloud. Section counts keep their existing membership. Both also show a blocked-worker count including descendants, with overlapping addresses counted once.
 - **`roles.js`**, one copy in each mod folder: finds the roles file (`settings.json` `agent_roles`, `~/`
   allowed, relative to Herdr's folder; else `agent-roles.json`), parses
   `{"roles": [{"role": "orchestrator", "space": "Orchestrator"}, {"role": "reviewer", "space": "Reviewer"}]}`
@@ -102,7 +102,7 @@ pastels (rose `#dc8c95`, sage `#a6bd91`, sand `#d8be87`, steel `#96b2d7`, lilac 
   and remote marks fall back to `accent` and the window is Herdr's default colours.
 - A theme file takes colours only: a `font` in it makes Herdr reject the theme. The font goes on the
   layout root and in `settings.json`.
-- A mod can't import from another mod's folder, so `roles.js` is copied into both sidebar mods.
+- Herdr rejects imports and symlinks resolving outside the mod directory. The installer materializes `mods/roles.js` and `mods/sidebar.js` as ordinary files in both runtime mods. For manual folder installs, copy with symlinks dereferenced (e.g. `cp -RL`). Edit the canonical modules rather than installed copies.
 - Notifications belong to Herdr. The look adds no toast mod or sound playback.
 - A role is an exact space-name match (`Orchestrator`, not `orchestrator`). Sub-agents in a role space
   are workers.
@@ -112,7 +112,7 @@ pastels (rose `#dc8c95`, sage `#a6bd91`, sand `#d8be87`, steel `#96b2d7`, lilac 
 
 ## Done when
 
-1. `herdr-app check mods/simon-spaces`, `mods/simon-agents` each print
+1. Run `herdr-app check` on each installed mod folder (or a `cp -RL` staging copy of each source folder). Both print
    `Check passed`.
 2. `herdr-app do layout.switch '{"name":"simon"}'` and `app.theme '{"name":"dark-night"}'` succeed and
    `herdr-app status` shows `"errors": []`.

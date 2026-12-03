@@ -1,22 +1,40 @@
 --- a/main.js
 +++ b/main.js
-@@ -5,8 +5,14 @@
+@@ -5,7 +5,13 @@
  
  import { View, div, svg } from "gpui-kit";
  import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 -import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout } from "herdr";
 +import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, readTextFile, home, appHome } from "herdr";
 +import { roleFor, followRoles } from "./roles.js";
- 
++import { machineOf, needsAttention, statusColor, attentionGlyph, styleRow } from "./sidebar.js";
++
 +// Agent roles (Orchestrator, Reviewer) come from the config's one source; each gets the remote cloud's
 +// treatment: its theme colour (themes/*.json colors.<role>) on the name plus its icon.
 +let roles = [];   // set by followRoles from init
-+const roleOf = name => roleFor(roles, name);
-+
+ 
  function find(node, id) {
    if (node?.id === id) return node;
-   for (const child of node?.children ?? []) {
-@@ -79,6 +85,7 @@
+@@ -31,7 +37,7 @@
+ // stays readable instead of turning into an ellipsis next to a long branch.
+ const SIDE_MIN = 48;
+ const railCell = (el) => h_flex().flex_none().justify_center().child(el);
+-const where = (s, ps) => JSON.stringify([s.machine ?? null, place(s, ps)]);
++const where = (s, ps) => JSON.stringify([machineOf(s), place(s, ps)]);
+ const base = (path) => path.replace(/\/+$/, "").split("/").pop();
+ // A repo's name from its git folder: the folder holding .git, a bare repo's own
+ // name, or the folder holding a hidden bare repo (<project>/.bare).
+@@ -70,15 +76,13 @@
+ 
+ // A space speaks up only when something in it needs you.
+ export function glyph(status) {
+-  return status === "blocked" || status === "done" ? "●" : "·";
++  return needsAttention(status) ? attentionGlyph : status === "done" ? "●" : "·";
+ }
+ 
+-export function tone(t, status) {
+-  return t[status] ?? t.unknown;
+-}
  
  export default class Spaces extends View {
    init(_props, cx) {
@@ -24,7 +42,38 @@
      this.git = {}; // where() -> { name, branch, ahead, behind, repo, linked }, null: not a repo
      this.checked = {}; // where() -> when it was last looked at
      this.unsure = new Set(); // where()s git couldn't answer for (a machine away)
-@@ -379,7 +386,7 @@
+@@ -342,7 +346,7 @@
+         const from = order.indexOf(out[i].w.id);
+         if (from === i) continue;
+         run("space.move", { id: out[i].w.id, index: i + 1 });
+-        moved.add(out[i].w.machine ?? null);
++        moved.add(machineOf(out[i].w));
+         order.splice(i, 0, order.splice(from, 1)[0]);
+       }
+       this.ordering.machines = [...moved];
+@@ -358,11 +362,11 @@
+     // children, and machine headers, login notes and loading rows count too.
+     this.activeAt = -1;
+     let before = 0;
+-    const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
++    const remote = [...new Set([...rows.map(r => machineOf(r.w)).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
+     const loading = m => {
+       const layout = machines().find(k => k.name === m)?.layout;
+       return layout === "loading" || (!layout && this.machines.some(k => k.name === m && k.state === "connected"))
+-        || spaces().some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
++        || spaces().some(s => machineOf(s) === m && !this.shown.has(s.id));
+     };
+     const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
+     if (!remote.length) {
+@@ -372,14 +376,14 @@
+     }
+     const machineNames = [null, ...remote];
+     return machineNames.flatMap((m) => {
+-      const mine = rows.filter((r) => (r.w.machine ?? null) === m);
++      const mine = rows.filter((r) => machineOf(r.w) === m);
+       const repair = this.reconnecting[m];
+       const machine = this.machines.find(k => k.name === m) ?? repair?.machine;
+       const connected = !m || machine?.state === "connected";
        const rebuilt = this.rebuilt(machine) || !!repair;
        const login = machine?.state === "needs_login" ? `hc machine login ${m}` : null;
        const folded = this.folded.has(m);
@@ -33,7 +82,7 @@
        const badge = div().absolute().right(-3).bottom(-2).size(6).rounded(3).border_1().border_color(t.chrome).bg(connected ? t.ansi2 : t.dim);
        const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
          .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6).tooltip(login ? `${m} needs a login: run ${login}. Click for Copy.` : m ? `${m} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer"))
-@@ -395,7 +402,7 @@
+@@ -395,7 +399,7 @@
            .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "machine-add", kind: "dialog", width: 560 }); }).child("⚠")))
          .when(!collapsed, el => el.child(icon))
          .when(collapsed, el => el.child(div().relative().flex_none().child(icon).when(Boolean(m), el => el.child(badge))))
@@ -42,22 +91,55 @@
            .when(!connected && !rebuilt && !login, el => el.child(div().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " "))))
            .when(rebuilt, el => el.child(h_flex().flex_none().gap(3).items_center()
              .child(div().max_w(140).truncate().child(repair?.error || "rebuilt ·"))
-@@ -468,6 +475,7 @@
+@@ -468,6 +472,7 @@
      const colors = shared("space.colors") ?? {};
      const color = colors[w.id] ?? "ansi6";
      const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
-+    const role = tree ? null : roleOf(w.name);
++    const role = tree ? null : roleFor(roles, w.name);
      return v_flex()
        .relative()
        .id(`space-${w.id}`)
-@@ -514,7 +522,9 @@
+@@ -476,8 +481,7 @@
+       .flex_none()
+       .justify_center()
+       .rounded(8)
+-      .when(on, (el) => el.bg(t.selected))
+-      .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
++      .when(true, el => styleRow(el, t, on))
+       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
+       .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
+         div().absolute().left(0).right(0).h(2).bg(t.accent)
+@@ -490,7 +494,7 @@
+       })
+       .on_mouse_move((_e, cx) => {
+         const source = spaces().find(s => s.id === this.pressed);
+-        const over = source && (source.machine ?? null) === (w.machine ?? null) ? w.id : null;
++        const over = source && machineOf(source) === machineOf(w) ? w.id : null;
+         if (this.pressed !== null && this.over !== over) {
+           this.over = over;
+           cx.notify();
+@@ -514,7 +518,9 @@
            .items_center()
            .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
            .when(!tree, el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(w.name))))
 -          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(w.name))
-+          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(tree ? t.muted : role ? t[role] ?? t.accent : t.foreground).child(w.name))
++          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(w.active ? t.foreground : tree ? t.muted : role ? t[role] ?? t.accent : t.foreground).child(w.name))
 +          .when(Boolean(role), el => el.child(svg(`mods/simon-spaces/${role}.svg`).size(13).flex_none().text_color(t[role] ?? t.accent)))
-+          .when(Boolean(w.machine), el => el.child(svg("mods/simon-spaces/cloud.svg").size(13).flex_none().text_color(t.remote ?? t.accent)))
++          .when(Boolean(machineOf(w)), el => el.child(svg("mods/simon-spaces/cloud.svg").size(13).flex_none().text_color(t.remote ?? t.accent)))
            .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
        );
    }
+@@ -528,11 +534,10 @@
+       .rounded(6)
+       .justify_center()
+       .items_center()
+-      .when(w.active, (el) => el.bg(t.selected))
+-      .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
++      .when(true, el => styleRow(el, t, w.active))
+       .on_click(() => run("space.select", { id: w.id }))
+       .child(div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))
+-      .child(div().absolute().right(5).text_color(tone(t, w.status)).child(glyph(w.status))));
++      .child(div().absolute().right(5).text_color(statusColor(t, w.status, t.unknown)).child(glyph(w.status))));
+   }
+ 
+   render() {

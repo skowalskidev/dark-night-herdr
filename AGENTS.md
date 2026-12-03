@@ -40,6 +40,9 @@ The sidebar marks two spaces and keeps them in a **Team** section at the top: th
 `$HERDR_HOME/agent-roles.json` so each `space` matches the space name exactly. Herdr picks the change up
 live.
 
+Keep sidebar worker summaries visible on expanded and folded groups, with local monitor, cloud, and blocked-worker attention counts.
+Use shared selection styles for all full and compact agent/space rows, with a contrasting accent indicator and weaker hover.
+
 ## 5. Verify
 
 ```sh
