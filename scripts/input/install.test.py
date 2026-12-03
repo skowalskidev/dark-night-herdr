@@ -5,6 +5,8 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 import tempfile
+import os
+import subprocess
 
 spec = importlib.util.spec_from_file_location("installer", Path(__file__).with_name("install.py"))
 installer = importlib.util.module_from_spec(spec)
@@ -43,6 +45,29 @@ class InputLayoutTests(unittest.TestCase):
                                         "--node", "/runtime/node", "--target", "fixture/t7"])
                 self.assertNotIn("shell", launch.call_args.kwargs)
                 self.assertTrue(launch.call_args.kwargs["start_new_session"])
+
+    def test_trial_dispatch_leaves_existing_look_and_notifications_untouched(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            fake_bin = home / "bin"
+            fake_bin.mkdir()
+            app = home / "app"
+            app.mkdir()
+            settings = app / "settings.json"
+            settings.write_text('{"sentinel":"keep-current-look"}')
+            log = home / "calls"
+            python = fake_bin / "python3"
+            python.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$PROBE_LOG"\n')
+            python.chmod(0o700)
+            environment = dict(os.environ, PATH=str(fake_bin) + os.pathsep + os.environ["PATH"],
+                               HERDR_APP_HOME=str(app), PROBE_LOG=str(log))
+            for mode, operation in [("--input-trial", "install"), ("--check-input-trial", "check")]:
+                subprocess.run(["bash", str(installer.ROOT / "scripts/install.sh"), mode],
+                               env=environment, check=True, capture_output=True)
+                self.assertEqual(log.read_text().splitlines(), [str(installer.ROOT / "scripts/input/install.py"),
+                                                               operation, "--app-home", str(app)])
+                self.assertEqual(settings.read_text(), '{"sentinel":"keep-current-look"}')
+                self.assertEqual(sorted(p.name for p in app.iterdir()), ["settings.json"])
 
     def test_layout_without_terminal_refuses_instead_of_replacing_other_blocks(self):
         with self.assertRaisesRegex(ValueError, "no active terminal"):

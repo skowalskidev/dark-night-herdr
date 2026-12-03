@@ -9,10 +9,9 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 . "$root/scripts/look.sh"
 H="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 mode="${1:-install}"
-input_trial=0
 case "$mode" in
-  --input-trial) mode=install; input_trial=1 ;;
-  --check-input-trial) mode=--check; input_trial=1 ;;
+  --input-trial) exec python3 "$root/scripts/input/install.py" install --app-home "$H" ;;
+  --check-input-trial) exec python3 "$root/scripts/input/install.py" check --app-home "$H" ;;
 esac
 stamp="$(date +%Y%m%d%H%M%S)"
 drift=0 changed=0
@@ -77,15 +76,9 @@ if [ "$roles_set" = False ] && [ ! -e "$H/agent-roles.json" ]; then
   [ "$mode" = --check ] && say "missing: $H/agent-roles.json" || { cp "$root/agent-roles.example.json" "$H/agent-roles.json"; changed=1; say "installed $H/agent-roles.json (edit the space names to yours)"; }
 fi
 
-if [ "$mode" = --check ]; then
-  if [ "$input_trial" = 1 ] && ! python3 "$root/scripts/input/install.py" check --app-home "$H"; then drift=1; fi
-  exit "$drift"
-fi
+if [ "$mode" = --check ]; then exit "$drift"; fi
 if [ "$changed" = 1 ] && command -v herdr-app >/dev/null && herdr-app status >/dev/null 2>&1; then
   herdr-app do layout.switch '{"name":"simon"}' >/dev/null && herdr-app do app.theme '{"name":"dark-night"}' >/dev/null \
     && say "showing the simon layout with dark-night"
-fi
-if [ "$input_trial" = 1 ]; then
-  python3 "$root/scripts/input/install.py" install --app-home "$H"
 fi
 say "done"

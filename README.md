@@ -91,14 +91,15 @@ The local trial offers two inputs with one core: an unmodified Pi TUI editor bel
 and an on-demand native macOS NSTextView window. Both discover installed skills at runtime,
 match words anywhere in names or descriptions, retain history and copy images to private storage.
 No model, global package, login item or clipboard watcher is added.
+The trial installer leaves the current theme and notification settings untouched.
 
-Install both from the repository root while Herdr is open:
+Install both from the repository root after the theme is installed and Herdr is open:
 
 ```sh
 bash scripts/install.sh --input-trial
 ```
 
-Expect `dark-night: done` and a `dark-night-input` layout beneath the terminal. This opt-in step
+Expect `Herdr inputs installed` and a `dark-night-input` layout beneath the terminal. This opt-in step
 installs the locked MIT Pi-TUI 1.8.0 dependency locally and builds the two Swift executables using
 Xcode Command Line Tools. Node 22.19 or newer is required. Regular theme installation is unchanged.
 
