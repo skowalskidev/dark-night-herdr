@@ -1,4 +1,5 @@
 // Herdr layout glue only. The editor runs unchanged in @earendil-works/pi-tui.
+import { machineOf } from "./sidebar.js";
 import { View, div } from "gpui-kit";
 import { agents, checking, exec, focused, hc, layout, nextCommand, props, run, terminals, theme } from "herdr";
 
@@ -131,7 +132,7 @@ export default class PiInputBridge extends View {
         if (candidate && belongs(candidate, script)) this.ready.set(key, candidate.address);
         else {
           const result = await hc(["run", "--json", "--bg", "--no-notify", "--name", `pi-input-${key.replaceAll("/", "-")}`,
-            ...(!key.includes("/") ? ["--parent", key] : []),
+            ...(!machineOf({ address: key }) ? ["--parent", key] : []),
             "--cwd", root, "--", "python3", script, "run", "--target", key]);
           let started;
           if (result.code === 0) started = JSON.parse(result.stdout);

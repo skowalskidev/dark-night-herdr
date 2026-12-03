@@ -49,3 +49,6 @@ be resolved, the window reports that error. Its row height uses Herdr’s font m
 rounding rather than multiplying the point size. See the tagged upstream
 [settings](https://github.com/herdrdev/herdr-app/blob/v0.1.18/src/settings.rs) and
 [terminal renderer](https://github.com/herdrdev/herdr-app/blob/v0.1.18/src/terminal.rs).
+
+The Pi bridge imports the canonical `mods/sidebar.js` machine classifier. Its source symlink is
+materialized as an ordinary file by the input installer because Herdr rejects imports outside a mod.

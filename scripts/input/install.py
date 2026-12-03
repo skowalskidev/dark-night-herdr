@@ -95,6 +95,7 @@ def install(home, source_layout=None, *, select=True):
     target.mkdir(parents=True, exist_ok=True)
     for name in ("main.js", "mod.json"):
         shutil.copyfile(ROOT / "mods/pi-input" / name, target / name)
+    shutil.copyfile(ROOT / "mods/sidebar.js", target / "sidebar.js")
     if source_layout is None:
         candidates = sorted((ROOT / "layouts").glob("*.json"))
         if not candidates:
