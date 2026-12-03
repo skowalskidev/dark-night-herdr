@@ -7,11 +7,11 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, readTextFile, home, appHome } from "herdr";
 import { roleFor, followRoles } from "./roles.js";
+import { machineOf, needsAttention, statusColor, attentionGlyph } from "./sidebar.js";
 
 // Agent roles (Orchestrator, Reviewer) come from the config's one source; each gets the remote cloud's
 // treatment: its theme colour (themes/*.json colors.<role>) on the name plus its icon.
 let roles = [];   // set by followRoles from init
-const roleOf = name => roleFor(roles, name);
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -37,7 +37,7 @@ const RAIL_CELL = 32;
 // stays readable instead of turning into an ellipsis next to a long branch.
 const SIDE_MIN = 48;
 const railCell = (el) => h_flex().flex_none().justify_center().child(el);
-const where = (s, ps) => JSON.stringify([s.machine ?? null, place(s, ps)]);
+const where = (s, ps) => JSON.stringify([machineOf(s), place(s, ps)]);
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // A repo's name from its git folder: the folder holding .git, a bare repo's own
 // name, or the folder holding a hidden bare repo (<project>/.bare).
@@ -76,12 +76,9 @@ function spaceAvatar(name) {
 
 // A space speaks up only when something in it needs you.
 export function glyph(status) {
-  return status === "blocked" || status === "done" ? "●" : "·";
+  return needsAttention(status) ? attentionGlyph : status === "done" ? "●" : "·";
 }
 
-export function tone(t, status) {
-  return t[status] ?? t.unknown;
-}
 
 export default class Spaces extends View {
   init(_props, cx) {
@@ -349,7 +346,7 @@ export default class Spaces extends View {
         const from = order.indexOf(out[i].w.id);
         if (from === i) continue;
         run("space.move", { id: out[i].w.id, index: i + 1 });
-        moved.add(out[i].w.machine ?? null);
+        moved.add(machineOf(out[i].w));
         order.splice(i, 0, order.splice(from, 1)[0]);
       }
       this.ordering.machines = [...moved];
@@ -365,11 +362,11 @@ export default class Spaces extends View {
     // children, and machine headers, login notes and loading rows count too.
     this.activeAt = -1;
     let before = 0;
-    const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
+    const remote = [...new Set([...rows.map(r => machineOf(r.w)).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
     const loading = m => {
       const layout = machines().find(k => k.name === m)?.layout;
       return layout === "loading" || (!layout && this.machines.some(k => k.name === m && k.state === "connected"))
-        || spaces().some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
+        || spaces().some(s => machineOf(s) === m && !this.shown.has(s.id));
     };
     const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
     if (!remote.length) {
@@ -379,7 +376,7 @@ export default class Spaces extends View {
     }
     const machineNames = [null, ...remote];
     return machineNames.flatMap((m) => {
-      const mine = rows.filter((r) => (r.w.machine ?? null) === m);
+      const mine = rows.filter((r) => machineOf(r.w) === m);
       const repair = this.reconnecting[m];
       const machine = this.machines.find(k => k.name === m) ?? repair?.machine;
       const connected = !m || machine?.state === "connected";
@@ -475,7 +472,7 @@ export default class Spaces extends View {
     const colors = shared("space.colors") ?? {};
     const color = colors[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
-    const role = tree ? null : roleOf(w.name);
+    const role = tree ? null : roleFor(roles, w.name);
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
@@ -498,7 +495,7 @@ export default class Spaces extends View {
       })
       .on_mouse_move((_e, cx) => {
         const source = spaces().find(s => s.id === this.pressed);
-        const over = source && (source.machine ?? null) === (w.machine ?? null) ? w.id : null;
+        const over = source && machineOf(source) === machineOf(w) ? w.id : null;
         if (this.pressed !== null && this.over !== over) {
           this.over = over;
           cx.notify();
@@ -524,7 +521,7 @@ export default class Spaces extends View {
           .when(!tree, el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(w.name))))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(tree ? t.muted : role ? t[role] ?? t.accent : t.foreground).child(w.name))
           .when(Boolean(role), el => el.child(svg(`mods/simon-spaces/${role}.svg`).size(13).flex_none().text_color(t[role] ?? t.accent)))
-          .when(Boolean(w.machine), el => el.child(svg("mods/simon-spaces/cloud.svg").size(13).flex_none().text_color(t.remote ?? t.accent)))
+          .when(Boolean(machineOf(w)), el => el.child(svg("mods/simon-spaces/cloud.svg").size(13).flex_none().text_color(t.remote ?? t.accent)))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
       );
   }
@@ -542,7 +539,7 @@ export default class Spaces extends View {
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
       .child(div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))
-      .child(div().absolute().right(5).text_color(tone(t, w.status)).child(glyph(w.status))));
+      .child(div().absolute().right(5).text_color(statusColor(t, w.status, t.unknown)).child(glyph(w.status))));
   }
 
   render() {

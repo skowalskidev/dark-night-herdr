@@ -1,41 +1,53 @@
 --- a/main.js
 +++ b/main.js
-@@ -2,8 +2,13 @@
+@@ -2,8 +2,12 @@
  
  import { View, div, image, svg } from "gpui-kit";
  import { v_flex, h_flex } from "gpui-base";
 -import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
 -
 +import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, watchFolder, readTextFile, home, appHome } from "herdr";
-+import { roleFor, followRoles } from "./roles.js";
-+import { countMachines, machineOf } from "./counts.js";
++import { roleFor, followRoles, roleIndex } from "./roles.js";
++import { attentionGlyph, machineOf, needsAttention, statusColor, summarize, workerStatus } from "./sidebar.js";
 +
 +// Agent roles get the remote cloud's treatment (see simon-spaces): role colour + icon, from the config's one source.
 +let roles = [];   // set by followRoles from init
-+const roleOf = name => roleFor(roles, name);
  function find(node, id) {
    if (node?.id === id) return node;
    for (const child of node?.children ?? []) {
-@@ -51,6 +56,18 @@
+@@ -51,19 +55,31 @@
    return (tab.name === prog || !tab.named) && telling ? live : tab.name;
  }
  const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
-+// Both badges refer to the exact rows represented by the original counter.
-+function machineCounts(t, records) {
-+  const { local, remote } = countMachines(records);
+-// A sub-agent without a pane isn't in agents(): its raw word, error counting as
+-// blocked. It's never done: it reports to its parent, and the parent's done is the news.
+-// A kept sub-agent (one with a pane) is in agents() too: it keeps its own status, done included.
+-const kidStatus = (k, listed) => {
+-  if (listed.has(k.address)) return listed.get(k.address);
+-  const s = k.status;
+-  return s === "error" ? "blocked" : s === "done" ? "idle" : s;
+-};
++function attentionBadge(t) {
++  const color = statusColor(t, "blocked");
++  return div().size(14).flex_none().rounded(4).bg(color + "26").text_size(10.5)
++    .font_bold().text_color(color).flex().items_center().justify_center().child(attentionGlyph);
++}
++
++function workerCounts(t, records) {
++  const { local, cloud, needsAttention: waiting, total } = summarize(records);
 +  return h_flex().flex_none().gap(4).items_center()
-+    .tooltip(`${local} local, ${remote} cloud`)
++    .tooltip(`${total} total: ${local} local, ${cloud} cloud. ${waiting} need attention, including descendants.`)
 +    .when(local > 0, el => el.child(h_flex().gap(2).items_center()
 +      .child(svg("mods/workspace-chrome/monitor.svg").size(11).flex_none()).child(String(local))))
-+    .when(remote > 0, el => el.child(h_flex().gap(2).items_center().text_color(t.remote ?? t.accent)
-+      .child(svg("mods/simon-spaces/cloud.svg").size(11).flex_none()).child(String(remote))));
++    .when(cloud > 0, el => el.child(h_flex().gap(2).items_center().text_color(t.remote ?? t.accent)
++      .child(svg("mods/simon-spaces/cloud.svg").size(11).flex_none()).child(String(cloud))))
++    .when(waiting > 0, el => el.child(h_flex().gap(2).items_center().text_color(statusColor(t, "blocked"))
++      .child(attentionBadge(t)).child(String(waiting))));
 +}
 +const machineTag = (t, machine) => h_flex().flex_none().gap(3).items_center().text_size(10).text_color(t.remote ?? t.accent)
 +  .child(svg("mods/simon-spaces/cloud.svg").size(11)).child(machine);
- // A sub-agent without a pane isn't in agents(): its raw word, error counting as
- // blocked. It's never done: it reports to its parent, and the parent's done is the news.
- // A kept sub-agent (one with a pane) is in agents() too: it keeps its own status, done included.
-@@ -64,6 +81,7 @@
+ const SORTS = [
+   { id: "priority", label: "Priority", icon: "clock" },
    { id: "grouped", label: "Grouped by space", icon: "layers" },
  ];
  const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[0];
@@ -43,7 +55,7 @@
  const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
  const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working" };
  
-@@ -84,6 +102,7 @@
+@@ -84,6 +100,7 @@
  export default class Agents extends View {
    init(_props, cx) {
      if (props()?.sortMenu) return;
@@ -51,15 +63,40 @@
      this.folded = new Set();
      // Each agent's last state and when it changed (ms), kept across restarts.
      try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}"); } catch { this.changed = {}; }
-@@ -187,6 +206,7 @@
-     const st = kidStatus(k, this.listed);
+@@ -171,22 +188,28 @@
+   }
+ 
+   // Live sub-agents of `addr`, depth first, each with the tree lines in front of it.
+-  tree(all, addr, lead = []) {
+-    const kids = all.filter((k) => k.parent === addr && k.state === "live");
++  tree(byParent, addr, lead = [], seen = new Set([addr])) {
++    const kids = [];
++    for (const k of byParent.get(addr) ?? []) {
++      if (seen.has(k.address)) continue;
++      seen.add(k.address);
++      kids.push(k);
++    }
+     return kids.flatMap((k, i) => {
+       const last = i === kids.length - 1;
+       return [
+         { t: k, lines: [...lead, last ? "└" : "├"] },
+-        ...this.tree(all, k.address, [...lead, last ? "" : "│"]),
++        ...this.tree(byParent, k.address, [...lead, last ? "" : "│"], seen),
+       ];
+     });
+   }
+ 
+   subRow(t, s, shown, compact) {
+     const k = s.t;
+-    const st = kidStatus(k, this.listed);
++    const st = workerStatus(k, this.listed);
      const pic = icon(k.program, 14, t.foreground);
      const on = k.address === shown;
 +    const machine = machineOf(k);
      return h_flex()
        .id(`sub-${k.address}`)
        .pl(39)
-@@ -205,6 +225,7 @@
+@@ -205,17 +228,18 @@
          .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
        .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
        .child(div().flex_1().truncate().text_color(on ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.address))
@@ -67,8 +104,46 @@
        .child(this.status(t, { status: st }, compact));
    }
  
-@@ -243,9 +264,13 @@
-     const urgency = new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...this.tree(all, a.address).map((s) => kidRank(s.t)))]));
+   // compact: a ! for blocked where a header already says "Needs you".
+   status(t, a, compact = false) {
+-    const color = t[a.status] ?? t.dim;
+-    if (a.status === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).mx(1).flex_none().text_color(t.working).spin(900);
+-    if (a.status === "blocked" && compact) return div().size(14).flex_none().rounded(4).bg(t.blocked + "26").text_size(10.5).font_bold().text_color(t.blocked).flex().items_center().justify_center().child("!");
+-    if (a.status === "blocked") return div().flex_none().px(6).h(18).rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).flex().items_center().child("Needs you");
++    const color = statusColor(t, a.status);
++    if (a.status === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).mx(1).flex_none().text_color(color).spin(900);
++    if (needsAttention(a.status) && compact) return attentionBadge(t);
++    if (needsAttention(a.status)) return div().flex_none().px(6).h(18).rounded(5).bg(color + "26").text_size(10.5).font_semibold().text_color(color).flex().items_center().child("Needs you");
+     // Idle: a ring; done: a dot.
+-    if (a.status === "idle") return div().size(7).mx(3).flex_none().rounded(4).border(1.5).border_color(t.idle ?? t.dim);
++    if (a.status === "idle") return div().size(7).mx(3).flex_none().rounded(4).border(1.5).border_color(color);
+     return div().size(7).mx(3).flex_none().rounded(4).bg(a.status === "done" ? color : t.dim + "00");
+   }
+ 
+@@ -233,31 +257,44 @@
+     this.track(list, now);
+     // A kept sub-agent (one with a pane) is in agents() too: where a tree shows
+     // it, it gets no row of its own, unless it's pinned.
+-    const nested = new Set(collapsed ? [] : list.flatMap((a) => this.tree(all, a.address).map((s) => s.t.address)));
++    const byParent = new Map();
++    for (const terminal of all) {
++      if (!terminal.parent || terminal.state !== "live") continue;
++      if (!byParent.has(terminal.parent)) byParent.set(terminal.parent, []);
++      byParent.get(terminal.parent).push(terminal);
++    }
++    const trees = new Map(list.map(a => [a.address, this.tree(byParent, a.address)]));
++    const childrenOf = a => trees.get(a.address) ?? [];
++    const workersOf = a => childrenOf(a).map(({ t }) => ({ ...t, status: workerStatus(t, this.listed) }));
++    const nested = new Set(collapsed ? [] : list.flatMap(a => childrenOf(a).map(s => s.t.address)));
+     list = list.filter((a) => a.pinned || !nested.has(a.address));
+     const tabCounts = new Map();
+     for (const a of list) tabCounts.set(a.tab, (tabCounts.get(a.tab) ?? 0) + 1);
+     const byPriority = sort.id === "priority";
+     // A helper's done is its own row's news: it doesn't pull a working parent out of Working.
+-    const kidRank = (k) => { const s = kidStatus(k, this.listed); return RANK[s === "done" ? "idle" : s] ?? 0; };
+-    const urgency = new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...this.tree(all, a.address).map((s) => kidRank(s.t)))]));
++    const kidRank = (k) => { const s = workerStatus(k, this.listed); return RANK[s === "done" ? "idle" : s] ?? 0; };
++    const urgency = new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...childrenOf(a).map((s) => kidRank(s.t)))]));
      const rankOf = (a) => urgency.get(a.address);
      if (byPriority) list = [...list].sort((x, y) => rankOf(y) - rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq);
 -    const pinned = list.filter((a) => a.pinned);
@@ -76,7 +151,7 @@
 -    list = [...pinned, ...rest];
 +    // Team: the role agents (contracts/agent_roles.json, in its order) sit in their own section at the top,
 +    // whatever their status, so they never jump between Working and Done.
-+    const roleRank = (a) => roles.findIndex((r) => r.space === a.space_name);
++    const roleRank = (a) => roleIndex(roles, a.space_name);
 +    const team = list.filter((a) => roleRank(a) >= 0).sort((x, y) => roleRank(x) - roleRank(y));
 +    const pinned = list.filter((a) => a.pinned && roleRank(a) < 0);
 +    const rest = list.filter((a) => !a.pinned && roleRank(a) < 0);
@@ -84,27 +159,51 @@
      setAgentOrder(list.map((a) => a.address));
  
      const withKids = (a, i) => {
-@@ -278,7 +303,7 @@
+-      const subs = collapsed ? [] : this.tree(all, a.address);
++      const subs = collapsed ? [] : childrenOf(a);
+       const r = row(a, i, subs);
+       if (this.folded.has(a.address)) return [r];
+       return [r, ...subs.map((s) => this.subRow(t, s, shown, byPriority))];
+     };
+ 
+-    // The fold chevron; folded, the count too, colored by the most urgent one.
++    // Keep the summary visible while expanding or folding the descendant rows.
+     const fold = (a, subs) => {
+-      const sts = subs.map((s) => kidStatus(s.t, this.listed));
++      const sts = subs.map((s) => workerStatus(s.t, this.listed));
+       const top = sts.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
+       const open = !this.folded.has(a.address);
+       return div()
+@@ -269,7 +306,7 @@
+         .items_center()
+         .rounded(4)
+         .text_size(11)
+-        .text_color(open ? t.dim : (t[top] ?? t.dim))
++        .text_color(open ? t.dim : statusColor(t, top))
+         .cursor_pointer()
+         .hover((s) => s.bg(t.hover).text_color(t.foreground))
+         .on_click((_e, cx) => {
+@@ -278,7 +315,7 @@
            cx.notify();
          })
          .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none())
 -        .when(!open, (el) => el.child(String(subs.length)));
-+        .when(!open, (el) => el.child(machineCounts(t, subs.map(s => s.t))));
++        .child(workerCounts(t, workersOf(a)));
      };
  
      // A row reads "space \u00b7 detail": the detail is a tab someone named or the
-@@ -303,8 +328,8 @@
+@@ -303,8 +340,8 @@
      const row = (a, i, subs = []) => {
        const pic = icon(a.program, 16, t.foreground);
        const more = detail.get(a.address);
 -      // An agent on another machine (`vps/t7`) says which.
 -      const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
 +      const machine = machineOf(a);
-+      const role = roleOf(a.space_name);
++      const role = roleFor(roles, a.space_name);
        if (collapsed) {
          return h_flex()
            .id(`ag-${a.address}`)
-@@ -343,7 +368,7 @@
+@@ -343,7 +380,7 @@
          .child(svg(`mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`).size(13));
        // Under a space header the space goes without saying; an automatic tab number says nothing.
        // Without a space header above (priority, pinned) the row names its space.
@@ -113,7 +212,7 @@
        const name = full ? a.space_name || label(a) : more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
        return h_flex()
          .id(`ag-${a.address}`)
-@@ -369,9 +394,10 @@
+@@ -369,9 +406,10 @@
              cx.notify();
            })).child(pic)))
          .child(h_flex().flex_1().min_w(0).gap(5).items_center()
@@ -126,7 +225,7 @@
          .when(subs.length > 0, el => el.child(fold(a, subs)))
          .when(this.hovered === a.address, el => el.child(pin))
          .when(this.hovered !== a.address && Boolean(when), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - when))))
-@@ -380,7 +406,10 @@
+@@ -380,7 +418,10 @@
  
      // Groups in list order: spaces (grouped) or priority sections. Agents of a
      // space are next to each other in agents(), so neighbours make a group.
@@ -138,23 +237,23 @@
      for (const a of rest) {
        const r = rankOf(a) || RANK.idle;
        const id = byPriority ? `sec-${r}` : `sp-${a.space}`;
-@@ -391,6 +420,7 @@
+@@ -391,6 +432,7 @@
      // A group's header; it folds the group. Folded, it says how many and the most urgent state.
      const header = (g) => {
        const open = !this.folded.has(g.id);
-+      const role = g.id.startsWith("sp-") ? roleOf(g.label) : null;
++      const role = g.id.startsWith("sp-") ? roleFor(roles, g.label) : null;
        const top = g.members.reduce((m, a) => ((RANK[a.status] ?? 0) > (RANK[m] ?? 0) ? a.status : m), null);
        return h_flex()
          .id(g.id)
-@@ -408,8 +438,9 @@
+@@ -408,8 +450,9 @@
            open ? this.folded.add(g.id) : this.folded.delete(g.id);
            cx.notify();
          })
 -        .child(div().truncate().text_color(t[g.status] ?? t.dim).child(g.label))
 -        .when(byPriority || !open, (el) => el.child(div().text_color(t.dim).child(String(g.members.length))))
-+        .child(div().truncate().text_color(t[g.status] ?? (role ? t[role] ?? t.accent : t.dim)).child(g.label))
++        .child(div().truncate().text_color(statusColor(t, g.status, role ? t[role] ?? t.accent : t.dim)).child(g.label))
 +        .when(Boolean(role), (el) => el.child(svg(`mods/simon-spaces/${role}.svg`).size(11).flex_none().text_color(t[role] ?? t.accent)))
-+        .when(byPriority || !open, (el) => el.child(div().text_color(t.dim).child(machineCounts(t, g.members))))
++        .child(div().text_color(t.dim).child(workerCounts(t, g.members.map(a => ({ ...a, children: workersOf(a) })))))
          .child(div().flex_1())
          .when(!open, (el) => el
            .when(!byPriority && top && top !== "idle", (el) => el.child(this.status(t, { status: top }, true)))

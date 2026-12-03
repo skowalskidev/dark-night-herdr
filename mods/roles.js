@@ -19,8 +19,12 @@ export function parseRoles(text) {
 }
 
 // Only a space named exactly as a role's space has that role; everything else is a worker (null).
+export function roleIndex(roles, spaceName) {
+  return roles.findIndex(role => role.space === spaceName);
+}
+
 export function roleFor(roles, spaceName) {
-  return roles.find(r => r.space === spaceName)?.role ?? null;
+  return roles[roleIndex(roles, spaceName)]?.role ?? null;
 }
 
 // Reads the roles now. Mods call it from init inside cx.spawn (Herdr: host calls belong in init).

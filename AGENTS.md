@@ -40,7 +40,7 @@ The sidebar marks two spaces and keeps them in a **Team** section at the top: th
 `$HERDR_HOME/agent-roles.json` so each `space` matches the space name exactly. Herdr picks the change up
 live.
 
-Keep sidebar worker counts split by local monitor and cloud icons, using the same members each counter already represents.
+Keep sidebar worker summaries visible on expanded and folded groups, with local monitor, cloud, and blocked-worker attention counts.
 
 ## 5. Verify
 

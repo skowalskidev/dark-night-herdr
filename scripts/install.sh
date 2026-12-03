@@ -22,6 +22,10 @@ place() {  # place <repo file> <Herdr file>
   mkdir -p "$(dirname "$2")"; cp "$1" "$2"; chmod 644 "$2"; changed=1; say "installed $2"
 }
 
+place_helpers() {
+  for helper in $LOOK_HELPERS; do place "$root/mods/$helper" "$1/$helper"; done
+}
+
 for pair in $LOOK_MODS; do
   from="${pair%%:*}" to="${pair#*:}" mod="$H/mods/${pair#*:}"
   if [ ! -f "$mod/main.js" ]; then
@@ -29,6 +33,7 @@ for pair in $LOOK_MODS; do
     if [ "$mode" = --check ]; then say "missing: $mod"; continue; fi
     command -v herdr-app >/dev/null && herdr-app do mod.clone "{\"name\":\"$from\",\"as\":\"$to\"}" >/dev/null 2>&1 \
       || { say "could not clone Herdr's $from mod: open Herdr and run this again"; continue; }
+    place_helpers "$mod"
     patch -s -p1 -d "$mod" < "$root/mods/$to.patch"; changed=1; say "cloned $from as $to and applied its patch"
   elif ! patch --dry-run -R -s -f -p1 -d "$mod" < "$root/mods/$to.patch" >/dev/null 2>&1; then
     drift=1
@@ -36,10 +41,11 @@ for pair in $LOOK_MODS; do
     # A clone that differs (an old version, or edits): set it aside and clone afresh.
     mv "$mod" "$mod.bak.$stamp"
     herdr-app do mod.clone "{\"name\":\"$from\",\"as\":\"$to\"}" >/dev/null 2>&1 \
-      && patch -s -p1 -d "$mod" < "$root/mods/$to.patch" && changed=1 && say "replaced $mod (old one in $mod.bak.$stamp)" \
+      && place_helpers "$mod" && patch -s -p1 -d "$mod" < "$root/mods/$to.patch" && changed=1 && say "replaced $mod (old one in $mod.bak.$stamp)" \
       || say "could not re-clone $from: open Herdr and run this again"
+  else
+    place_helpers "$mod"
   fi
-  [ -d "$mod" ] && place "$root/mods/roles.js" "$mod/roles.js"
 done
 
 # The other files after the mods: mod.clone refuses a folder that already exists (an icon copied in first).
