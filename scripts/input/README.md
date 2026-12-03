@@ -35,3 +35,17 @@ NSTextView fixtures. These use private temporary data and never read the general
 Run native checks under the machine's normal build-capacity controller when one is configured.
 Use a separate `HERDR_APP_HOME`, `HC_SOCKET`, `HC_SESSION`, `XDG_STATE_HOME` and `XDG_RUNTIME_DIR`
 for full UI checks, with stand-in agents. The real iPhone paste is the final manual trial.
+
+Both inputs follow Herdr’s resolved terminal appearance. Pi runs in a Herdr terminal pane, so the
+same rendering engine applies font, size, weight, ligatures and row height to both terminal panes.
+The native window reads the active layout and settings through `backend.py appearance` at startup
+and every two seconds. Missing custom keys use Herdr’s built-in defaults; custom values always win. It preserves the draft and selection while applying changes.
+
+Herdr embeds its default text fonts inside its executable. The native app therefore bundles the
+same upstream font files and registers them only in its own process. The OFL licences, upstream
+version and hashes live in `assets/input-fonts/`. Fonts from Herdr’s user and mod font directories
+are also registered in the native process. No system font is installed. If a selected font cannot
+be resolved, the window reports that error. Its row height uses Herdr’s font metrics and device-pixel
+rounding rather than multiplying the point size. See the tagged upstream
+[settings](https://github.com/herdrdev/herdr-app/blob/v0.1.18/src/settings.rs) and
+[terminal renderer](https://github.com/herdrdev/herdr-app/blob/v0.1.18/src/terminal.rs).

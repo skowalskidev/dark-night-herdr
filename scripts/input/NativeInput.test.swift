@@ -10,8 +10,22 @@ enum NativeComposerTests {
         defer { try? FileManager.default.removeItem(at: tmp) }
         var selected = "t1", shouldFail = false
         var sends: [Object] = []
+        let appearanceLock = NSLock()
+        let systemFamily = NSFont.userFixedPitchFont(ofSize: 0)!.familyName!
+        var style: Object = ["font": systemFamily, "font_size": 13, "font_weight": 400,
+                             "font_ligatures": false, "terminal_line_height": 1.2]
+        if let i = CommandLine.arguments.firstIndex(of: "--appearance-json") {
+            let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+            style = try JSONSerialization.jsonObject(with: data) as! Object
+        }
+        func readStyle() -> Object {
+            appearanceLock.lock()
+            defer { appearanceLock.unlock() }
+            return style
+        }
         let service = ComposerService { operation, body in
             switch operation {
+            case "appearance": return readStyle()
             case "target": return ["target": selected]
             case "history": return ["history": []]
             case "capture-folder":
@@ -29,7 +43,8 @@ enum NativeComposerTests {
             default: fatalError(operation)
             }
         }
-        let composer = NativeComposer(service: service)
+        let repoFonts = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("assets/input-fonts")
+        let composer = NativeComposer(service: service, bundledFonts: repoFonts)
         composer.show(initialTarget: nil)
         func snapshot(_ name: String) throws {
             guard let i = CommandLine.arguments.firstIndex(of: "--snapshot-dir") else { return }
@@ -54,7 +69,7 @@ enum NativeComposerTests {
         func spin(until condition: () -> Bool) {
             let deadline = Date().addingTimeInterval(5)
             while !condition(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
-            precondition(condition(), "Expected state transition")
+            precondition(condition(), "Expected state transition. Font: \(composer.editor.font?.fontName ?? "none"), status: \(composer.status.stringValue)")
         }
         func key(_ code: UInt16, _ chars: String, _ modifiers: NSEvent.ModifierFlags = []) {
             let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
@@ -63,6 +78,52 @@ enum NativeComposerTests {
             composer.editor.keyDown(with: event)
         }
         precondition(composer.target == "t1")
+        let initial = readStyle()
+        spin { composer.editor.font?.familyName == initial["font"] as? String &&
+               composer.editor.font?.pointSize == CGFloat((initial["font_size"] as! NSNumber).doubleValue) &&
+               composer.editor.typingAttributes[.ligature] as? Int == 0 }
+        if let axes = CTFontCopyVariation(composer.editor.font!) as? [NSNumber: NSNumber],
+           let actualWeight = axes[0x77676874] {
+            precondition(actualWeight.doubleValue == (initial["font_weight"] as! NSNumber).doubleValue)
+        }
+        let glyphs = "Il1 0O {}\nIl1 0O {}"
+        composer.editor.insertText(glyphs, replacementRange: composer.editor.selectedRange())
+        let previousLineHeight = composer.editor.defaultParagraphStyle!.minimumLineHeight
+        let glyphLayout = composer.editor.layoutManager!
+        glyphLayout.ensureLayout(for: composer.editor.textContainer!)
+        let top = glyphLayout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+        let next = glyphLayout.lineFragmentRect(forGlyphAt: 10, effectiveRange: nil)
+        precondition(abs(next.minY - top.minY - previousLineHeight) <= 1 / composer.panel.backingScaleFactor)
+        print("Native font \(composer.editor.font!.fontName), size \(composer.editor.font!.pointSize), row \(next.minY - top.minY) pt")
+        try snapshot("glyphs")
+        let selection = NSRange(location: 2, length: 3)
+        composer.editor.setSelectedRange(selection)
+        appearanceLock.lock()
+        let changedFamily = systemFamily == initial["font"] as? String ? "Courier" : systemFamily
+        style["font"] = changedFamily
+        style["font_size"] = 19
+        style["font_weight"] = 700
+        style["font_ligatures"] = true
+        style["terminal_line_height"] = 1.7
+        appearanceLock.unlock()
+        spin { composer.editor.font?.familyName == changedFamily && composer.editor.font?.pointSize == 19 &&
+               composer.editor.typingAttributes[.ligature] as? Int == 1 }
+        precondition(composer.editor.string == glyphs && composer.editor.selectedRange() == selection)
+        precondition(composer.editor.defaultParagraphStyle!.minimumLineHeight > previousLineHeight)
+        let attributes = composer.editor.textStorage!.attributes(at: 0, effectiveRange: nil)
+        precondition((attributes[.font] as? NSFont)?.pointSize == 19 && attributes[.ligature] as? Int == 1)
+        appearanceLock.lock()
+        style["font"] = "Missing font family for fixture"
+        style["font_fallback"] = initial["font"]
+        appearanceLock.unlock()
+        spin { composer.editor.font?.familyName == initial["font"] as? String && composer.editor.font?.pointSize == 19 }
+        precondition(composer.editor.string == glyphs && composer.editor.selectedRange() == selection)
+        appearanceLock.lock()
+        style = initial
+        appearanceLock.unlock()
+        spin { composer.editor.font?.pointSize == CGFloat((initial["font_size"] as! NSNumber).doubleValue) &&
+               composer.editor.typingAttributes[.ligature] as? Int == 0 }
+        composer.restore(NativeDraft())
         try snapshot("empty")
         composer.editor.insertText("/sk", replacementRange: composer.editor.selectedRange())
         spin { !composer.suggestions.isEmpty }

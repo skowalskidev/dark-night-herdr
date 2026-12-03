@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 
 typealias Object = [String: Any]
 
@@ -37,6 +38,71 @@ struct ComposerService {
             guard process.terminationStatus == 0 else { throw PasteError("The composer service failed.") }
             return reply
         }
+    }
+}
+
+// Match the face, device-pixel row rounding and nearest weight used by Herdr's terminal.
+struct TerminalAppearance: Decodable, Equatable {
+    let font: String?
+    let font_fallback: String?
+    let font_size: CGFloat?
+    let font_weight: CGFloat?
+    let font_ligatures: Bool?
+    let terminal_line_height: CGFloat?
+    let font_directories: [String]?
+
+    func resolveFont(defaultFont: NSFont) throws -> NSFont {
+        let size = font_size ?? defaultFont.pointSize
+        guard size.isFinite, size > 0 else { throw PasteError("Invalid terminal font size.") }
+        let family = font ?? defaultFont.familyName ?? defaultFont.fontName
+        let weights = [NSFont.Weight.ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black]
+        let cssWeight = min(900, max(100, font_weight ?? 400))
+        let nearest = weights[Int((cssWeight / 100).rounded()) - 1]
+        func match(_ name: String) -> NSFont? {
+            let descriptor = NSFontDescriptor(fontAttributes: [
+                .family: name, .traits: [NSFontDescriptor.TraitKey.weight: nearest.rawValue]
+            ])
+            guard let face = NSFont(descriptor: descriptor, size: size),
+                  face.familyName?.caseInsensitiveCompare(name) == .orderedSame else { return nil }
+            return face
+        }
+        guard let face = match(family) ?? font_fallback.flatMap(match) else {
+            throw PasteError("The terminal font “" + family + "” is unavailable to this window.")
+        }
+        let weightTag = 0x77676874 // wght
+        let axes = CTFontCopyVariationAxes(face) as? [[CFString: Any]] ?? []
+        guard let axis = axes.first(where: { $0[kCTFontVariationAxisIdentifierKey] as? Int == weightTag }),
+              let minimum = axis[kCTFontVariationAxisMinimumValueKey] as? CGFloat,
+              let maximum = axis[kCTFontVariationAxisMaximumValueKey] as? CGFloat else { return face }
+        let exact = face.fontDescriptor.addingAttributes([
+            .variation: [weightTag: min(maximum, max(minimum, cssWeight))]
+        ])
+        return NSFont(descriptor: exact, size: size) ?? face
+    }
+
+    func rowHeight(font: NSFont, scale: CGFloat) -> CGFloat {
+        // OpenType hhea and OS/2 offsets, in font units, following Herdr's font_cell_metrics.
+        func field(_ data: Data?, _ offset: Int) -> UInt16 {
+            guard let data, data.count >= offset + 2 else { return 0 }
+            return UInt16(data[offset]) << 8 | UInt16(data[offset + 1])
+        }
+        func metrics(_ table: Data?, _ offset: Int) -> CGFloat {
+            let ascent = Int(Int16(bitPattern: field(table, offset)))
+            let descent = Int(Int16(bitPattern: field(table, offset + 2)))
+            let gap = Int(Int16(bitPattern: field(table, offset + 4)))
+            return CGFloat(ascent - descent + gap)
+        }
+        let os2 = CTFontCopyTable(font, 0x4F532F32, []) as Data?
+        let hhea = CTFontCopyTable(font, 0x68686561, []) as Data?
+        let typo = metrics(os2, 68), horizontal = metrics(hhea, 4)
+        var units = horizontal
+        if os2 != nil && (field(os2, 62) & 0x80 != 0 || horizontal == 0) {
+            units = typo != 0 ? typo : CGFloat(Int(field(os2, 74)) + Int(field(os2, 76)))
+        }
+        let natural = units > 0 ? units * font.pointSize / CGFloat(CTFontGetUnitsPerEm(font)) :
+                                   font.ascender - font.descender + font.leading
+        let pixels = max(1, (natural * scale).rounded())
+        return max(1, (pixels * (terminal_line_height ?? 1)).rounded()) / scale
     }
 }
 
@@ -79,6 +145,7 @@ final class ComposerTextView: NSTextView {
 
 final class NativeComposer: NSObject, NSTextViewDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
     let service: ComposerService
+    let bundledFonts: URL?
     let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 590, height: 340),
                         styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
     let editor = ComposerTextView(), targetLabel = NSTextField(labelWithString: ""), status = NSTextField(labelWithString: "")
@@ -92,11 +159,19 @@ final class NativeComposer: NSObject, NSTextViewDelegate, NSTableViewDataSource,
     private var pendingDrops = 0, opening = false
     private var scheduled: DispatchWorkItem?
     private let completionQueue = DispatchQueue(label: "herdr.input.completion")
+    private var appearanceTimer: Timer?
+    private var appearanceInFlight = false
+    private var appearance: TerminalAppearance?
+    private var appliedScale: CGFloat = 0
+    private var appearanceError: String?
+    private var registeredFonts = Set<URL>()
+    private var terminalAttributes: [NSAttributedString.Key: Any] = [:]
     private var choicesHeight: NSLayoutConstraint!
     var draft: NativeDraft { NativeDraft(text: editor.string, attachments: attachments) }
 
-    init(service: ComposerService) {
+    init(service: ComposerService, bundledFonts: URL? = Bundle.main.resourceURL?.appendingPathComponent("Fonts")) {
         self.service = service
+        self.bundledFonts = bundledFonts
         super.init()
         panel.title = "Herdr Composer"
         panel.isReleasedWhenClosed = false
@@ -132,7 +207,6 @@ final class NativeComposer: NSObject, NSTextViewDelegate, NSTableViewDataSource,
         editor.autoresizingMask = [.width]
         editor.textContainer?.widthTracksTextView = true
         editor.textContainerInset = NSSize(width: 6, height: 6)
-        editor.font = .systemFont(ofSize: 15)
         editor.isAutomaticQuoteSubstitutionEnabled = false
         editor.isAutomaticDashSubstitutionEnabled = false
         editor.registerForDraggedTypes([.fileURL, .png, .tiff, supportedTypes[2].0, promisedURLType] +
@@ -177,7 +251,81 @@ final class NativeComposer: NSObject, NSTextViewDelegate, NSTableViewDataSource,
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(editor)
         NSApp.activate(ignoringOtherApps: true)
+        refreshAppearance()
+        appearanceTimer?.invalidate()
+        appearanceTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            self?.refreshAppearance()
+        }
     }
+    func windowWillClose(_ notification: Notification) { appearanceTimer?.invalidate() }
+
+    func refreshAppearance() {
+        guard !appearanceInFlight, panel.isVisible, !editor.hasMarkedText() else { return }
+        appearanceInFlight = true
+        let service = self.service
+        DispatchQueue.global(qos: .utility).async {
+            let result = Result {
+                let raw = try service.call("appearance", [:])
+                return try JSONDecoder().decode(TerminalAppearance.self, from: JSONSerialization.data(withJSONObject: raw))
+            }
+            DispatchQueue.main.async {
+                self.appearanceInFlight = false
+                guard !self.editor.hasMarkedText() else { return }
+                do {
+                    let style = try result.get(), scale = self.panel.backingScaleFactor
+                    if style != self.appearance || scale != self.appliedScale {
+                        try self.applyAppearance(style, scale: scale)
+                    }
+                    if self.status.stringValue == self.appearanceError { self.report("") }
+                    self.appearanceError = nil
+                } catch {
+                    let message = error.localizedDescription
+                    if message != self.appearanceError { self.report(message) }
+                    self.appearanceError = message
+                }
+            }
+        }
+    }
+
+    func applyAppearance(_ style: TerminalAppearance, scale: CGFloat) throws {
+        var folders = (style.font_directories ?? []).map { URL(fileURLWithPath: $0, isDirectory: true) }
+        if let bundledFonts { folders.append(bundledFonts) }
+        for folder in folders {
+            let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+            for url in urls where ["ttf", "otf"].contains(url.pathExtension.lowercased()) && !registeredFonts.contains(url) {
+                if CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) { registeredFonts.insert(url) }
+            }
+        }
+        let base = NSFont.userFixedPitchFont(ofSize: 0) ?? NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        var face = try style.resolveFont(defaultFont: base)
+        if let ligatures = style.font_ligatures {
+            // Programming faces commonly implement operators using contextual alternates.
+            let features: [[NSFontDescriptor.FeatureKey: Int]] = [
+                [.typeIdentifier: kLigaturesType, .selectorIdentifier: ligatures ? kCommonLigaturesOnSelector : kCommonLigaturesOffSelector],
+                [.typeIdentifier: kContextualAlternatesType, .selectorIdentifier: ligatures ? kContextualAlternatesOnSelector : kContextualAlternatesOffSelector]
+            ]
+            face = NSFont(descriptor: face.fontDescriptor.addingAttributes([.featureSettings: features]), size: face.pointSize) ?? face
+        }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.minimumLineHeight = style.rowHeight(font: face, scale: scale)
+        paragraph.maximumLineHeight = paragraph.minimumLineHeight
+        terminalAttributes = [.font: face, .paragraphStyle: paragraph]
+        if let ligatures = style.font_ligatures { terminalAttributes[.ligature] = ligatures ? 1 : 0 }
+        editor.font = face
+        editor.defaultParagraphStyle = paragraph
+        applyTerminalAttributes()
+        appearance = style
+        appliedScale = scale
+    }
+
+    private func applyTerminalAttributes() {
+        guard !terminalAttributes.isEmpty else { return }
+        if let storage = editor.textStorage {
+            storage.addAttributes(terminalAttributes, range: NSRange(location: 0, length: storage.length))
+        }
+        editor.typingAttributes.merge(terminalAttributes) { _, new in new }
+    }
+
     func windowDidBecomeKey(_ notification: Notification) {
         if !opening && !busy && pendingDrops == 0 && draft.isEmpty { selectTarget() }
     }
@@ -213,6 +361,7 @@ final class NativeComposer: NSObject, NSTextViewDelegate, NSTableViewDataSource,
     }
     func restore(_ entry: NativeDraft) {
         editor.string = entry.text
+        applyTerminalAttributes()
         editor.setSelectedRange(NSRange(location: (entry.text as NSString).length, length: 0))
         editor.undoManager?.removeAllActions()
         attachments = entry.attachments
@@ -495,7 +644,10 @@ final class NativeApp: NSObject, NSApplicationDelegate {
             edit.addItem(withTitle: label, action: Selector(selector), keyEquivalent: key)
         }
         NSApp.mainMenu = menu
-        composer = NativeComposer(service: ComposerService(backend: backend, core: core, node: node))
+        let bundleFonts = Bundle.main.resourceURL?.appendingPathComponent("Fonts")
+        let sourceFonts = URL(fileURLWithPath: root).appendingPathComponent("assets/input-fonts")
+        let fonts = bundleFonts.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil } ?? sourceFonts
+        composer = NativeComposer(service: ComposerService(backend: backend, core: core, node: node), bundledFonts: fonts)
         composer?.show(initialTarget: flag("--target"))
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

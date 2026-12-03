@@ -223,6 +223,36 @@ def command_json(argv, failure, *, clipboard=False):
     raise ValueError(failure)
 
 
+def appearance(home):
+    """Resolve the same shared terminal look Herdr uses for every pane."""
+    app_home = Path(os.environ.get("HERDR_APP_HOME") or (home or Path.home()) / ".config/herdr-app")
+    status = command_json([os.environ.get("HERDR_APP", "herdr-app"), "status"],
+                          "Cannot read the active Herdr appearance.")
+    name = status.get("layout")
+    size = status.get("font_size")
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        raise ValueError("Herdr has no active layout.")
+    if type(size) not in (int, float) or not 0 < size < float("inf"):
+        raise ValueError("Herdr has no active terminal size.")
+
+    settings_path = app_home / "settings.json"
+    person = json.loads(settings_path.read_text()) if settings_path.exists() else {}
+    layout = json.loads((app_home / "layouts" / f"{name}.json").read_text())
+    # v0.1.19 Settings::compose takes the shown root's look; ligatures are personal.
+    # Of these text fields only size has a layouts/.state click. Status reports
+    # its final value, including zoom and the layout-file-vs-click reconciliation.
+    # Herdr's Settings::default and Person::default (src/settings.rs v0.1.19).
+    defaults = {"font": "JetBrains Mono", "font_weight": 500, "terminal_line_height": 1.0}
+    result = defaults.copy()
+    for source in (person, layout):
+        result.update({key: source[key] for key in defaults if source.get(key) is not None})
+    result["terminal_line_height"] = max(0.8, min(2.0, result["terminal_line_height"]))
+    result["font_weight"] = max(100, min(900, result["font_weight"]))
+    directories = [app_home / "fonts", *sorted((app_home / "mods").glob("*/fonts"))]
+    return {**result, "font_size": size, "font_ligatures": person.get("font_ligatures", False),
+            "font_fallback": defaults["font"], "font_directories": [str(path) for path in directories if path.is_dir()]}
+
+
 def check_target(hc, target):
     terminal = command_json([hc, "get", "--json", target], "Cannot inspect the selected terminal.")
     foreground = terminal.get("foreground") or {}
@@ -299,10 +329,10 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="action", required=True)
-    for action in ("skills", "attach", "paste", "send", "history", "target", "capture-folder"):
+    for action in ("skills", "attach", "paste", "send", "history", "target", "capture-folder", "appearance"):
         sub = commands.add_parser(action)
         sub.add_argument("--home", type=Path)
-        if action not in {"skills", "target"}:
+        if action not in {"skills", "target", "appearance"}:
             sub.add_argument("--session")
         if action in {"attach", "send"}:
             sub.add_argument("--input-json", action="store_true")
@@ -313,6 +343,8 @@ def main():
             sub.add_argument("--text", default="")
             sub.add_argument("--attachment", action="append", default=[])
     args = parser.parse_args()
+    if args.action == "appearance":
+        return appearance(args.home)
     if args.action == "target":
         app = os.environ.get("HERDR_APP", "herdr-app")
         target = command_json([app, "status"], "Cannot read the active Herdr tab.").get("agent")

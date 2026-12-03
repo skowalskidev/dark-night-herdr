@@ -69,6 +69,49 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
         folder = Path(json.loads(proc.stdout)["destination"])
         self.assertEqual(folder.parent,xdg / "dark-night-herdr/input/t1")
 
+    def test_appearance_tracks_the_shown_root_and_live_size(self):
+        app_home = self.home / "profile"
+        layouts = app_home / "layouts"
+        (layouts / ".state").mkdir(parents=True)
+        fonts = app_home / "fonts"
+        mod_fonts = app_home / "mods/theme/fonts"
+        fonts.mkdir()
+        mod_fonts.mkdir(parents=True)
+        settings = app_home / "settings.json"
+        settings.write_text(json.dumps(dict(font="Fixture Mono", font_size=10, font_weight=320,
+                                             font_ligatures=True, terminal_line_height=1.1)))
+        primary = layouts / "custom.json"
+        primary.write_text(json.dumps(dict(id="root", font="Layout Mono", font_size=12,
+                                           font_weight=620, font_ligatures=False,
+                                           children=[dict(font="Pane decoration")])))
+        # A saved click and zoom are already resolved in the running window's status.
+        (layouts / ".state/custom.json").write_text(json.dumps(
+            dict(nodes=dict(root=dict(font_size=15)), file=dict(id="root",font_size=12))))
+        app = self.home / "fake-app"
+        app.write_text("#!/usr/bin/env python3\nimport os,sys\nassert sys.argv[1:] == ['status']\n"
+                       "print(os.environ['APP_STATUS'])\n")
+        app.chmod(0o700)
+        self.env.update(HERDR_APP=str(app), HERDR_APP_HOME=str(app_home),
+                        APP_STATUS=json.dumps(dict(layout="custom",font_size=18,zoom=1.2)))
+        self.assertEqual(self.call("appearance"), dict(font="Layout Mono",font_size=18,
+                         font_weight=620,font_ligatures=True,terminal_line_height=1.1,font_fallback="JetBrains Mono",
+                         font_directories=[str(fonts),str(mod_fonts)]))
+        primary.write_text('{"id":"root","font_size":20,"terminal_line_height":1.45}')
+        self.env["APP_STATUS"] = json.dumps(dict(layout="custom",font_size=24,zoom=1.2))
+        current = self.call("appearance")
+        self.assertEqual((current["font"],current["font_weight"],current["terminal_line_height"],
+                          current["font_size"]),("Fixture Mono",320,1.45,24))
+        settings.write_text('{"font":"New Mono"}')
+        current = self.call("appearance")
+        self.assertEqual((current["font"], current["font_ligatures"],current["font_weight"]),
+                         ("New Mono", False, 500))
+        primary.write_text('{"id":"root"}')
+        settings.write_text('{}')
+        current = self.call("appearance")
+        self.assertEqual((current["font"], current["font_weight"], current["font_ligatures"],
+                          current["terminal_line_height"]), ("JetBrains Mono", 500, False, 1.0))
+        self.assertFalse(self.calls())
+
     def test_active_target_and_native_capture_folder(self):
         app = self.home / "fake-app"
         app.write_text("#!/usr/bin/env python3\nimport sys\nassert sys.argv[1:] == ['status']\n"

@@ -73,6 +73,11 @@ def install(home, source_layout=None, *, select=True):
     bundle = private_dir(cache / "Herdr Native Input.app")
     contents = private_dir(bundle / "Contents")
     executable_dir = private_dir(contents / "MacOS")
+    fonts = private_dir(contents / "Resources" / "Fonts")
+    for font in (ROOT / "assets/input-fonts").iterdir():
+        if font.is_file():
+            shutil.copyfile(font, fonts / font.name)
+            (fonts / font.name).chmod(0o600)
     native = executable_dir / "HerdrInput"
     native_source = ROOT / "scripts/input/NativeInput.swift"
     if not native.exists() or max(source.stat().st_mtime_ns, native_source.stat().st_mtime_ns) > native.stat().st_mtime_ns:
