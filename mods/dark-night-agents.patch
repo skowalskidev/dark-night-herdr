@@ -5,11 +5,10 @@
  import { View, div, image, svg } from "gpui-kit";
  import { v_flex, h_flex } from "gpui-base";
 -import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
--
 +import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, watchFolder, readTextFile, home, appHome } from "herdr";
 +import { roleFor, followRoles, roleIndex } from "./roles.js";
 +import { attentionGlyph, machineOf, needsAttention, statusColor, summarize, workerStatus, styleRow, selectedAgent } from "./sidebar.js";
-+
+ 
 +// Agent roles get the remote cloud's treatment (see dark-night-spaces): role colour + icon, from the config's one source.
 +let roles = [];   // set by followRoles from init
  function find(node, id) {

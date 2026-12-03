@@ -1,6 +1,6 @@
 --- a/main.js
 +++ b/main.js
-@@ -5,7 +5,13 @@
+@@ -5,8 +5,14 @@
  
  import { View, div, svg } from "gpui-kit";
  import { v_flex, h_flex, ScrollHandle } from "gpui-base";
@@ -8,13 +8,14 @@
 +import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, readTextFile, home, appHome } from "herdr";
 +import { roleFor, followRoles } from "./roles.js";
 +import { machineOf, needsAttention, statusColor, attentionGlyph, styleRow } from "./sidebar.js";
-+
+ 
 +// Agent roles (Orchestrator, Reviewer) come from the config's one source; each gets the remote cloud's
 +// treatment: its theme colour (themes/*.json colors.<role>) on the name plus its icon.
 +let roles = [];   // set by followRoles from init
- 
++
  function find(node, id) {
    if (node?.id === id) return node;
+   for (const child of node?.children ?? []) {
 @@ -31,7 +37,7 @@
  // stays readable instead of turning into an ellipsis next to a long branch.
  const SIDE_MIN = 48;
