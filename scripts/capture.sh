@@ -19,11 +19,4 @@ for pair in $LOOK_MODS; do
   new="$(sed -e "s#mods/$from/#mods/$to/#g" -e "s#mod: \"$from\"#mod: \"$to\"#g" "$H/mods/$from/main.js" \
     | diff -u - "$H/mods/$to/main.js" | sed -e '1s|^--- .*|--- a/main.js|' -e '2s|^+++ .*|+++ b/main.js|' || true)"
   [ "$new" = "$(cat "$root/mods/$to.patch" 2>/dev/null)" ] || { printf '%s\n' "$new" > "$root/mods/$to.patch"; echo "mods/$to.patch"; }
-  # Shared helpers are generated from mods/ by install.sh. Never promote
-  # one installed copy over its source or the other consuming mod.
-  for f in main.js mod.json; do
-    [ -f "$H/mods/$to/$f" ] || continue
-    mkdir -p "$root/mods/$to"
-    cmp -s "$H/mods/$to/$f" "$root/mods/$to/$f" || { cp "$H/mods/$to/$f" "$root/mods/$to/$f"; echo "mods/$to/$f"; }
-  done
 done
