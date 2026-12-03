@@ -2,16 +2,12 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, watchFolder, readTextFile, home, appHome, playSound } from "herdr";
-import { roleFor, followRoles, pings, pingFor } from "./roles.js";
+import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, watchFolder, readTextFile, home, appHome } from "herdr";
+import { roleFor, followRoles } from "./roles.js";
 
 // Agent roles get the remote cloud's treatment (see simon-spaces): role colour + icon, from the config's one source.
 let roles = [];   // set by followRoles from init
 const roleOf = name => roleFor(roles, name);
-// Herdr's own attention sounds (herdr-app assets/sounds, Apache-2.0); settings.json silences the built-in
-// ones so workers stay quiet.
-const PING_SOUND = { done: "sounds/herdr-done.mp3", blocked: "sounds/herdr-blocked.mp3" };
-
 function find(node, id) {
   if (node?.id === id) return node;
   for (const child of node?.children ?? []) {
@@ -99,7 +95,6 @@ export default class Agents extends View {
   init(_props, cx) {
     if (props()?.sortMenu) return;
     cx.spawn(async (cx) => followRoles({ home, appHome, readTextFile, watchFolder }, (r) => { roles = r; cx.notify(); }));
-    this.pinged = null;   // address -> last status, for role-agent pings (see ping())
     this.folded = new Set();
     // Each agent's last state and when it changed (ms), kept across restarts.
     try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}"); } catch { this.changed = {}; }
@@ -113,23 +108,6 @@ export default class Agents extends View {
 
   // Stamps agents whose state changed. Done and idle count as one: looking at a
   // finished agent turns done into idle, and looking isn't the agent doing anything.
-  // Sound a role agent (Orchestrator, Reviewer; not their sub-agents) as Herdr sounds any agent: when it
-  // finishes while Simon isn't looking or needs him. Workers never sound; their toasts are hidden by
-  // simon-toast and Herdr's built-in sounds are silent (settings.json).
-  ping(list) {
-    if (props()?.sortMenu) return;
-    const first = this.pinged === null;
-    const before = this.pinged ?? {};
-    this.pinged = Object.fromEntries(list.map((a) => [a.address, a.status]));
-    if (first) return;
-    const children = new Set(terminals().filter((t) => t.parent).map((t) => t.address));
-    for (const a of list) {
-      const kind = pingFor(before[a.address], a.status);
-      if (!kind || !pings(roles, a, children)) continue;
-      playSound(PING_SOUND[kind]);
-    }
-  }
-
   track(list, now) {
     let dirty = false;
     for (const a of list) {
@@ -266,7 +244,6 @@ export default class Agents extends View {
     const shown = focused()?.agent;
     const now = Date.now();
     this.track(list, now);
-    this.ping(list);
     // A kept sub-agent (one with a pane) is in agents() too: where a tree shows
     // it, it gets no row of its own, unless it's pinned.
     const nested = new Set(collapsed ? [] : list.flatMap((a) => this.tree(all, a.address).map((s) => s.t.address)));

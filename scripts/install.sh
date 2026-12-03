@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# install.sh [--check]: put the whole Dark Night look into Herdr: theme, layout, the three mods (cloned from
-# Herdr's shipped mods, then patched), icons, sounds, settings keys and an example roles file.
+# install.sh [--check]: put the whole Dark Night look into Herdr: theme, layout, the sidebar mods (cloned from
+# Herdr's shipped mods, then patched), icons, settings keys and an example roles file.
 # Safe to run again: a file already right is left alone; one that differs is saved as <file>.bak.<time>
 # first. --check changes nothing and exits 1 listing what differs.
 # Needs Herdr installed and opened once; cloning the mods needs it running (herdr-app on PATH).
@@ -46,21 +46,12 @@ done
 for f in $LOOK_FILES; do place "$root/$f" "$H/$f"; done
 
 # settings.json: add or update only this look's keys, keeping every other key.
-want="$(python3 - "$H/settings.json" "$root/$LOOK_SETTINGS" <<'PY'
-import json, sys
-s, want = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
-print("same" if all(s.get(k) == v for k, v in want.items()) else "differs")
-PY
-)"
+want="$(python3 "$root/scripts/settings.py" --check "$H/settings.json" "$root/$LOOK_SETTINGS")"
 if [ "$want" = differs ]; then
   drift=1
   if [ "$mode" = --check ]; then say "differs: $H/settings.json (look keys)"; else
     cp "$H/settings.json" "$H/settings.json.bak.$stamp"
-    python3 - "$H/settings.json" "$root/$LOOK_SETTINGS" <<'PY'
-import json, sys
-s = json.load(open(sys.argv[1])); s.update(json.load(open(sys.argv[2])))
-open(sys.argv[1], "w").write(json.dumps(s, indent=2) + "\n")
-PY
+    python3 "$root/scripts/settings.py" "$H/settings.json" "$root/$LOOK_SETTINGS"
     changed=1; say "set the look's keys in $H/settings.json"
   fi
 fi

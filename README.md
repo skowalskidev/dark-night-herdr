@@ -1,7 +1,7 @@
 # Dark Night
 
 A pure black look for [Herdr](https://herdr.dev) with soft pastel colours: the theme, plus the layout,
-sidebar mods and alert settings that go with it.
+sidebar mods that go with it. Notifications use Herdr’s stock renderer and sounds.
 
 ![Dark Night in Herdr: spaces, agents and a coding agent's pane](preview.png)
 
@@ -21,12 +21,12 @@ checks the result. [AGENTS.md](AGENTS.md) has every step.
 | Part | Files | What it does |
 |---|---|---|
 | Theme | `themes/dark-night.json` | Black background, pastel ANSI colours, accents for remote spaces and agent roles |
-| Layout | `layouts/simon.json`, `extras/settings.json` | Herdr's main layout with JetBrains Mono 13, weight 500, line height 1.2 |
+| Layout | `layouts/simon.json`, `extras/settings.json` | Herdr's main layout with agents above spaces, JetBrains Mono 13, weight 500, line height 1.2 |
 | Role marks | `mods/simon-spaces.patch`, `mods/simon-agents.patch`, `mods/roles.js`, `agent-roles.example.json` | The Orchestrator space gets a gold crown, the Reviewer a violet eye, and both sit in a **Team** section at the top of Agents whatever their status |
 | Remote tags | `mods/simon-spaces.patch`, `mods/simon-agents.patch` | Spaces and agents on another machine get a blue cloud and the machine name |
-| Quiet workers | `mods/simon-toast.patch`, `sounds/`, `extras/settings.json` | Only the Orchestrator and the Reviewer toast and sound when they finish or need you, with Herdr's own sounds; other agents stay listed but silent |
+| Notifications | Herdr’s shipped `toast` mod and bundled sounds | Native notifications for agents, without custom filtering or replacement sound playback |
 
-The mods are patches over Herdr's shipped `spaces`, `agents` and `toast` mods (Herdr's [mod API](https://herdr.dev)),
+The mods are patches over Herdr's shipped `spaces` and `agents` mods (Herdr's [mod API](https://herdr.dev)),
 so Herdr updates keep arriving. Which spaces count as Orchestrator and Reviewer comes from
 `agent-roles.json` in Herdr's folder, or the file the `agent_roles` key in `settings.json` names.
 
@@ -79,7 +79,7 @@ work. `workspace.sh` also uses a stand-in home with neutral repos and worktrees,
 size for 1 s, the stand-in has drawn at that width and the agent icons have loaded (30 s, then it fails).
 Both need Herdr on macOS; `workspace.sh` also needs swiftc and screen recording allowed for your terminal. `node mods/roles.test.mjs` tests the role rules.
 
-The sounds in `sounds/herdr-*.mp3` are Herdr's own (herdr-app `assets/sounds`, Apache-2.0).
+The installer removes only the old theme-owned silent sound paths; other alert preferences remain unchanged.
 
 ## License
 
