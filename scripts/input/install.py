@@ -6,7 +6,6 @@ import argparse
 import copy
 import json
 import os
-import plistlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -17,6 +16,7 @@ from backend import input_state
 ROOT = Path(__file__).resolve().parents[2]
 VERSION = "1.8.0"
 LAYOUT = "dark-night-input"
+NATIVE_LAYOUT = "dark-night-native-input"
 
 
 def private_dir(path):
@@ -27,16 +27,30 @@ def private_dir(path):
     return path
 
 
-def input_layout(original, root):
+def input_layout(original, root, kind="pi"):
+    if kind not in {"pi", "native"}:
+        raise ValueError("Unknown input trial")
+    native_footer = {"id": "native-input", "type": "block", "size": {"px": 44}, "min": 40, "max": 160,
+                     "content": {"mod": "native-input", "props": {"root": str(root), "node": shutil.which("node"),
+                                                                  "layoutNodeId": "native-input"}}}
     tree = copy.deepcopy(original)
-    def has_input(node):
-        return node.get("id") == "pi-input" or any(has_input(c) for c in node.get("children", []))
-    if has_input(tree):
-        return tree
+    def original_terminal(node):
+        if node.get("id") in {"pi-input-work", "native-input-work"}:
+            children = [child for child in node.get("children", []) if child.get("id") not in {"pi-input", "native-input"}]
+            if len(children) != 1:
+                raise ValueError("Input layout has no single original terminal")
+            return original_terminal(children[0])
+        if "children" in node:
+            node["children"] = [original_terminal(child) for child in node["children"]]
+        return node
+    tree = original_terminal(tree)
     def inject(node):
         for index, child in enumerate(node.get("children", [])):
             content = child.get("content", {})
             if content.get("tab") == "active" or content.get("agent") == "focused":
+                if kind == "native":
+                    node["children"][index] = {"id": "native-input-work", "type": "column", "children": [child, native_footer]}
+                    return True
                 # Add below the terminal block, preserving its original header/controls.
                 node["children"][index] = {"id": "pi-input-work", "type": "column", "children": [child, {
                     "id": "pi-input", "type": "column", "size": {"px": 200}, "min": 110, "max": 480,
@@ -62,49 +76,34 @@ def install(home, source_layout=None, *, select=True):
         subprocess.run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=app, check=True)
     state = input_state()
     cache = private_dir(state / "bin")
-    helper = cache / "clipboard"
-    source = ROOT / "scripts/input/Clipboard.swift"
-    if not helper.exists() or helper.stat().st_mtime_ns < source.stat().st_mtime_ns:
-        temporary = cache / "clipboard.build"
-        subprocess.run(["xcrun", "swiftc", "-parse-as-library", str(source), "-o", str(temporary)], check=True)
-        temporary.chmod(0o700)
-        temporary.replace(helper)
-    # The native companion reuses the very same Swift reader and Node/Python core.
-    bundle = private_dir(cache / "Herdr Native Input.app")
-    contents = private_dir(bundle / "Contents")
-    executable_dir = private_dir(contents / "MacOS")
-    fonts = private_dir(contents / "Resources" / "Fonts")
-    for font in (ROOT / "assets/input-fonts").iterdir():
-        if font.is_file():
-            shutil.copyfile(font, fonts / font.name)
-            (fonts / font.name).chmod(0o600)
-    native = executable_dir / "HerdrInput"
-    native_source = ROOT / "scripts/input/NativeInput.swift"
-    if not native.exists() or max(source.stat().st_mtime_ns, native_source.stat().st_mtime_ns) > native.stat().st_mtime_ns:
-        native_build = executable_dir / "HerdrInput.build"
-        subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-D", "CLIPBOARD_TEST",
-                        str(source), str(native_source), "-o", str(native_build)], check=True)
-        native_build.chmod(0o700)
-        native_build.replace(native)
-    (contents / "Info.plist").write_bytes(plistlib.dumps({
-        "CFBundleExecutable": "HerdrInput", "CFBundleIdentifier": "local.dark-night-herdr.input",
-        "CFBundleName": "Herdr Native Input", "CFBundlePackageType": "APPL",
-        "NSHighResolutionCapable": True,
-    }))
-    target = home / "mods/pi-input"
-    target.mkdir(parents=True, exist_ok=True)
-    for name in ("main.js", "mod.json"):
-        shutil.copyfile(ROOT / "mods/pi-input" / name, target / name)
-    shutil.copyfile(ROOT / "mods/sidebar.js", target / "sidebar.js")
+    for name, filename in [("clipboard", "Clipboard.swift"), ("font-metrics", "FontMetrics.swift")]:
+        helper = cache / name
+        source = ROOT / "scripts/input" / filename
+        if not helper.exists() or helper.stat().st_mtime_ns < source.stat().st_mtime_ns:
+            temporary = cache / (name + ".build")
+            subprocess.run(["xcrun", "swiftc", "-parse-as-library", str(source), "-o", str(temporary)], check=True)
+            temporary.chmod(0o700)
+            temporary.replace(helper)
+    # Both interfaces live inside Herdr. Shared modules are materialized because
+    # the native host rejects module imports resolving outside the mod folder.
+    for mod, helpers in [("pi-input", ["sidebar.js", "input-target.js"]),
+                         ("native-input", ["sidebar.js", "input-target.js", "input-delivery.js"])]:
+        target = home / "mods" / mod
+        target.mkdir(parents=True, exist_ok=True)
+        for name in ("main.js", "mod.json"):
+            shutil.copyfile(ROOT / "mods" / mod / name, target / name)
+        for name in helpers:
+            shutil.copyfile(ROOT / "mods" / name, target / name)
     if source_layout is None:
         candidates = sorted((ROOT / "layouts").glob("*.json"))
         if not candidates:
             raise ValueError("No source layout found; pass --layout NAME")
         source_layout = candidates[0].stem
     path = home / "layouts" / f"{source_layout}.json"
-    tree = input_layout(json.loads(path.read_text()), ROOT)
-    out = home / "layouts" / f"{LAYOUT}.json"
-    out.write_text(json.dumps(tree, indent=2) + "\n")
+    original = json.loads(path.read_text())
+    for name, kind in [(LAYOUT, "pi"), (NATIVE_LAYOUT, "native")]:
+        tree = input_layout(original, ROOT, kind)
+        (home / "layouts" / f"{name}.json").write_text(json.dumps(tree, indent=2) + "\n")
     keys_path = home / "keys.json"
     keys = json.loads(keys_path.read_text())
     terminal = keys.setdefault("terminal", {})
@@ -112,12 +111,18 @@ def install(home, source_layout=None, *, select=True):
         del terminal["cmd-v"]
         keys.setdefault("global", {}).setdefault("cmd-v", "terminal.paste")
     keys.setdefault(f"layout:{LAYOUT}", {}).update({"cmd-v": "pi-input.paste", "cmd-shift-i": "pi-input.focus", "cmd-shift-j": "pi-input.native"})
+    keys.setdefault(f"layout:{NATIVE_LAYOUT}", {}).update({"cmd-v": "native-input.paste", "cmd-shift-i": "native-input.pi", "cmd-shift-j": "native-input.focus"})
     keys_path.write_text(json.dumps(keys, indent=2) + "\n")
-    subprocess.run(["herdr-app", "check", str(target)], check=True, env=dict(os.environ, HERDR_APP_HOME=str(home)))
+    for mod in ["pi-input", "native-input"]:
+        subprocess.run(["herdr-app", "check", str(home / "mods" / mod)], check=True,
+                       env=dict(os.environ, HERDR_APP_HOME=str(home)))
+    old_window = cache / "Herdr Native Input.app"
+    if old_window.exists():
+        shutil.rmtree(old_window)
     if select:
         subprocess.run(["herdr-app", "do", "layout.switch", json.dumps({"name": LAYOUT})], check=True,
                        env=dict(os.environ, HERDR_APP_HOME=str(home)))
-    print("Herdr inputs installed. Cmd+Shift+I focuses Pi; Cmd+Shift+J opens the native window.")
+    print("Herdr inputs installed. Cmd+Shift+I selects Pi; Cmd+Shift+J selects the inline native input.")
 
 
 def run_companion(target):
@@ -134,18 +139,10 @@ def run_companion(target):
 
 
 def open_native(target=None):
-    executable = input_state(create=False) / "bin/Herdr Native Input.app/Contents/MacOS/HerdrInput"
-    if not executable.is_file():
-        raise ValueError("Run scripts/input/install.py install first")
-    node = shutil.which("node")
-    if not node:
-        raise ValueError("Node is not available in Herdr's environment")
-    argv = [str(executable), "--root", str(ROOT), "--node", node]
     if target:
-        argv.extend(["--target", target])
-    subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True)
-    print("Opened Herdr Native Input. The recipient appears above the draft.")
+        subprocess.run(["herdr-app", "do", "agent.focus", json.dumps({"terminal": target})], check=True)
+    subprocess.run(["herdr-app", "do", "layout.switch", json.dumps({"name": NATIVE_LAYOUT})], check=True)
+    print("Selected the inline native input below the terminal.")
 
 
 def main():
@@ -166,13 +163,18 @@ def main():
         elif args.command == "install":
             install(args.app_home, args.layout, select=not args.no_select)
         else:
-            for path in [args.app_home / "mods/pi-input/main.js", args.app_home / "layouts/dark-night-input.json",
-                         ROOT / "scripts/input/node_modules/@earendil-works/pi-tui/package.json",
-                         input_state(create=False) / "bin/Herdr Native Input.app/Contents/MacOS/HerdrInput"]:
-                if not path.is_file():
-                    raise ValueError(f"Pi input missing: {path}")
-            if (args.app_home / "mods/pi-input/main.js").read_bytes() != (ROOT / "mods/pi-input/main.js").read_bytes():
-                raise ValueError("Pi input bridge changed; rerun install")
+            for name in [LAYOUT, NATIVE_LAYOUT]:
+                if not (args.app_home / "layouts" / f"{name}.json").is_file():
+                    raise ValueError("Input layout missing; rerun install")
+            for mod, helpers in [("pi-input", ["sidebar.js", "input-target.js"]),
+                                 ("native-input", ["sidebar.js", "input-target.js", "input-delivery.js"])]:
+                for name in ["main.js", "mod.json", *helpers]:
+                    source = ROOT / "mods" / (mod + "/" + name if name in {"main.js", "mod.json"} else name)
+                    installed = args.app_home / "mods" / mod / name
+                    if not installed.is_file() or installed.read_bytes() != source.read_bytes():
+                        raise ValueError("Input module changed; rerun install")
+            if not (ROOT / "scripts/input/node_modules/@earendil-works/pi-tui/package.json").is_file():
+                raise ValueError("Pi editor missing; rerun install")
             print("Herdr inputs installed")
         return 0
     except (OSError, ValueError, subprocess.CalledProcessError) as error:

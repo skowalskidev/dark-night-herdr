@@ -1,4 +1,5 @@
 // Herdr layout glue only. The editor runs unchanged in @earendil-works/pi-tui.
+import { sourceAgent } from "./input-target.js";
 import { machineOf } from "./sidebar.js";
 import { View, div } from "gpui-kit";
 import { agents, checking, exec, focused, hc, layout, nextCommand, props, run, terminals, theme } from "herdr";
@@ -20,13 +21,6 @@ export function inputTerminal(tree) {
   return null;
 }
 
-export function sourceAgent(all, focus, previous) {
-  if (!focus) return null;
-  const candidates = all.filter((a) => a.space === focus.space && a.tab === focus.tab);
-  return candidates.find((a) => a.address === focus.terminal || a.address === focus.shown)
-    ?? candidates.find((a) => a.address === previous)
-    ?? candidates[0] ?? null;
-}
 
 export function withInputTerminal(tree, address) {
   const copy = JSON.parse(JSON.stringify(tree));

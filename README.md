@@ -87,45 +87,46 @@ The sounds in `sounds/herdr-*.mp3` are Herdr's own (herdr-app `assets/sounds`, A
 
 ## Input trial
 
-The local trial offers two inputs with one core: an unmodified Pi TUI editor below the terminal,
-and an on-demand native macOS NSTextView window. Both discover installed skills at runtime,
-match words anywhere in names or descriptions, retain history and copy images to private storage.
-No model, global package, login item or clipboard watcher is added.
-The trial installer leaves the current theme and notification settings untouched.
+The local trial offers two inputs below the terminal: the unmodified Pi TUI Editor and Herdr’s
+built-in GPUI textarea. Both use one runtime skill matcher, clipboard reader and delivery backend.
+The GPUI trial is a compact field in the same window. No separate composer window is opened.
 
-Install both from the repository root after the theme is installed and Herdr is open:
+Install from this repository after the theme is installed and Herdr is open:
 
 ```sh
 bash scripts/install.sh --input-trial
 ```
 
-Expect `Herdr inputs installed` and a `dark-night-input` layout beneath the terminal. This opt-in step
-installs the locked MIT Pi-TUI 1.8.0 dependency locally and builds the two Swift executables using
-Xcode Command Line Tools. Node 22.19 or newer is required. Regular theme installation is unchanged.
+Expect `Herdr inputs installed`. The input-only installer preserves the current theme and alerts.
+It installs the locked MIT Pi-TUI 1.8.0 dependency locally and compiles clipboard/font helpers with
+Xcode Command Line Tools. Node 22.19 or newer is required. No global package or login item is added.
 
-- **Pi pane:** click **Focus input** or press Cmd+Shift+I.
-- **Native window:** click **Native input**, press Cmd+Shift+J, or run `python3 scripts/input/install.py native`.
-- **Verify installation:** run `bash scripts/install.sh --check-input-trial`. Expect exit 0.
+- **Pi:** Cmd+Shift+I selects the Pi layout and focuses its input.
+- **Inline GPUI:** Cmd+Shift+J selects the compact inline field. The **Native input** control also selects it.
+- **Check:** `bash scripts/install.sh --check-input-trial`. Expect exit 0.
 
-In each input, Enter selects an open completion or sends the draft, Shift+Enter adds a newline,
-and Up/Down recalls history at the draft boundary. The native window offers **Keep on top** and
-**Use selected terminal**. Each nonempty draft stays with its displayed recipient.
+Enter accepts an open completion, then the next Enter sends. Shift+Enter adds a newline. Pi recalls history at the draft boundary.
+The GPUI field uses Ctrl+P/Ctrl+N, or Up/Down with an empty draft or while browsing history. Each draft and submitted snapshot stays with its recipient.
+Typing stays available while delivery is pending. An unconfirmed send restores the affected drafts
+for review and is never retried automatically. Herdr’s own draft/dialog guards still apply.
 
-Try the same three steps in both inputs:
+Try both inputs:
 
-1. Type `please /verify`, then accept a skill. Expect the earlier text to remain.
-2. Type `/full` and accept another skill. Expect both completed references in the draft.
-3. Copy a screenshot on an iPhone, then paste into the input. Expect an image chip before sending.
+1. Type `please /verify`, then accept a skill. Expect earlier text to remain.
+2. Type ` /full` and accept another skill. Expect both completed references in the draft.
+3. Copy an iPhone screenshot and paste into the field. Expect an image chip before sending.
 
-Images are stored under `${XDG_STATE_HOME:-~/.local/state}/dark-night-herdr/input/` with directories
-0700 and files 0600. They remain readable through later pastes and history. A normal image file can
-also be dropped. The native window receives promised-file drops through AppKit; the terminal helper
-supports paste-compatible promises and explains when a source only offers a native drag promise.
-Only the user answers a macOS privacy prompt. No Full Disk Access is requested.
+Images persist under `${XDG_STATE_HOME:-~/.local/state}/dark-night-herdr/input/` with 0700 directories
+and 0600 files. Both inputs try image bytes, file URLs and paste-compatible promises, in that order.
+Normal image files can be dropped. An inaccessible file-only clipboard item still needs a readable
+representation from its source. Only the user answers a macOS privacy prompt; no Full Disk Access
+is requested. Physical Universal Clipboard and external promised-file drags remain manual checks.
 
-The physical iPhone paste and an external application's promised-file drag remain manual checks;
-named-pasteboard fixtures do not prove those device-to-device results. The backend checks agent
-identity immediately before submitting; the terminal API has no atomic identity-check-and-send call.
+GPUI suggestions use a bounded scrolling popup anchored to the field. Herdr’s public API exposes no
+textarea caret rectangle, AppKit embedding or per-field ligature feature control. The GPUI trial
+uses the terminal family, weight and size, with a shared metric helper for row/cell dimensions.
+Its renderer may round fractional row heights to logical pixels. Pi inherits the terminal renderer.
+The current terminal API has no atomic identity-check-and-send operation.
+
 After choosing a frontend, remove the other frontend and its code.
-
-[Input implementation and checks](scripts/input/README.md).
+[Implementation and checks](scripts/input/README.md).

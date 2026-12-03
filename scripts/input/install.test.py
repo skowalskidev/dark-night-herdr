@@ -30,21 +30,25 @@ class InputLayoutTests(unittest.TestCase):
         self.assertEqual(installer.input_layout(result, Path("/example/install")), result)
         self.assertNotIn("pi-input", str(original))
 
-    def test_native_launch_uses_owned_app_and_explicit_recipient_without_shell(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            home = Path(temporary)
-            binary = home / ".local/state/dark-night-herdr/input/bin/Herdr Native Input.app/Contents/MacOS/HerdrInput"
-            binary.parent.mkdir(parents=True)
-            binary.write_bytes(b"fixture")
-            with patch.object(installer, "input_state", return_value=home / ".local/state/dark-night-herdr/input"), \
-                    patch.object(installer.shutil, "which", return_value="/runtime/node"), \
-                    patch.object(installer.subprocess, "Popen") as launch:
-                installer.open_native("fixture/t7")
-                argv = launch.call_args.args[0]
-                self.assertEqual(argv, [str(binary), "--root", str(installer.ROOT),
-                                        "--node", "/runtime/node", "--target", "fixture/t7"])
-                self.assertNotIn("shell", launch.call_args.kwargs)
-                self.assertTrue(launch.call_args.kwargs["start_new_session"])
+    def test_native_entry_selects_inline_layout_without_spawning_a_window(self):
+        with patch.object(installer.subprocess, "run") as run, patch.object(installer.subprocess, "Popen") as spawn:
+            installer.open_native("fixture/t7")
+            self.assertEqual(run.call_args_list[0].args[0][:3], ["herdr-app", "do", "agent.focus"])
+            self.assertEqual(run.call_args_list[1].args[0], ["herdr-app", "do", "layout.switch", '{"name": "dark-night-native-input"}'])
+            spawn.assert_not_called()
+
+    def test_native_input_is_one_docked_field_with_no_separate_window_or_header(self):
+        original = {"id": "root", "type": "column", "children": [{"id": "terminal", "type": "block", "content": {"tab": "active"}}]}
+        native = installer.input_layout(original, Path("/example/install"), "native")
+        terminal, field = native["children"][0]["children"]
+        self.assertEqual(terminal, original["children"][0])
+        self.assertEqual(field["content"]["mod"], "native-input")
+        self.assertNotIn("children", field)
+        self.assertLessEqual(field["size"]["px"], 44)
+        self.assertEqual(installer.input_layout(native, Path("/example/install"), "native"), native)
+        pi = installer.input_layout(original, Path("/example/install"))
+        self.assertEqual(installer.input_layout(pi, Path("/example/install"), "native"), native)
+        self.assertEqual(installer.input_layout(native, Path("/example/install")), pi)
 
     def test_trial_dispatch_leaves_existing_look_and_notifications_untouched(self):
         with tempfile.TemporaryDirectory() as temporary:

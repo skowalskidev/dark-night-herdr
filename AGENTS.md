@@ -61,7 +61,7 @@ Expect `exit 0` and `"errors": []`. Report the files installed, any `.bak` files
 ## Optional input trial
 
 For the explicitly requested two-input trial, run `bash scripts/install.sh --input-trial` after
-Herdr is open. It adds a Pi editor pane and an Apple NSTextView window with one shared discovery,
+Herdr is open. It adds a Pi editor pane and a docked GPUI textarea with one shared discovery,
 matching, attachment and send core. Check it with `bash scripts/install.sh --check-input-trial`.
 Read `scripts/input/README.md` for the tests, controls, private state and manual paste check.
 Keep trial changes on a local branch until the user selects a frontend; do not push by default.

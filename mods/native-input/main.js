@@ -1,0 +1,377 @@
+import { View, div } from "gpui-kit";
+import { Textarea, TextareaState, Popup, VirtualListScrollHandle, v_virtual_list, h_flex, v_flex } from "gpui-base";
+import { agents, checking, exec, focused, nextCommand, props, run, settings, theme, writeTextFile } from "herdr";
+import { sourceAgent } from "./input-target.js";
+import { createDelivery, recoveryDraft } from "./input-delivery.js";
+
+const fieldContext = "HerdrInlineMessage";
+const menuContext = "HerdrInlineChoices";
+const historyContext = "HerdrInlineHistory";
+const action = key => "herdr_inline_" + key;
+const empty = () => ({ text: "", attachments: [] });
+
+function decode(result) {
+  let value;
+  try { value = JSON.parse(result.stdout); } catch { throw Error("The input service did not respond."); }
+  if (result.code !== 0 || value.error) throw Error(value.error || "The input service failed.");
+  return value;
+}
+
+export function makeRequest(root, node = "node") {
+  let folder, next = 0;
+  return async (operation, session, payload) => {
+    if (typeof root !== "string" || !root.startsWith("/")) throw Error("The input installation is missing.");
+    const backend = root + "/scripts/input/backend.py";
+    folder ??= exec("python3", [backend, "request-folder"]).then(decode).catch(error => { folder = null; throw error; });
+    const directory = (await folder).destination;
+    if (!directory?.startsWith("/")) throw Error("Cannot prepare private input storage.");
+    const file = directory + "/" + (++next) + ".json";
+    await writeTextFile(file, JSON.stringify({ action: operation, session, payload }), null);
+    return decode(await exec(node, [root + "/scripts/input/core.mjs", "request", "--backend", backend, "--request-file", file]));
+  };
+}
+
+export default class InlineInput extends View {
+  init(_props, cx) {
+    this.cx = cx;
+    this.field = TextareaState.new({ rows: 1, placeholder: "Message" });
+    this.field.set_auto_grow(1, 4);
+    this.field.set_soft_wrap(true);
+    this.handle = cx.focus_handle();
+    this.sessions = new Map();
+    this.target = null;
+    this.items = [];
+    this.at = 0;
+    this.version = 0;
+    this.lookup = "";
+    this.fieldFocused = false;
+    this.request = makeRequest(props()?.root, props()?.node);
+    this.field.on("change", () => this.changed());
+    this.menuScroll = VirtualListScrollHandle.new();
+    this.field.on("focus", () => { this.fieldFocused = true; this.lookup = ""; this.poll(); });
+    this.field.on("blur", () => { this.fieldFocused = false; this.dismiss(); });
+    this.field.on("paste_other", () => this.import("paste"));
+    this.field.on("submit", event => this.nativeSubmit(event));
+    const binding = (keystroke, key, context) => ({ keystroke, action: action(key), context: context + " > Input" });
+    cx.bind_keys([
+      binding("enter", "submit", fieldContext), binding("cmd-v", "paste", fieldContext),
+      binding("ctrl-p", "previous", fieldContext), binding("ctrl-n", "next", fieldContext),
+      binding("up", "up", menuContext), binding("down", "down", menuContext),
+      binding("tab", "accept", menuContext), binding("escape", "dismiss", menuContext),
+      binding("up", "previous", historyContext), binding("down", "next", historyContext)
+    ]);
+    if (checking()) return;
+    this.poll();
+    this.field.focus();
+    cx.timer.after(600, () => this.field.focus());
+    cx.timer.every(160, () => this.poll());
+    cx.spawn(async () => {
+      for (;;) {
+        const command = await nextCommand();
+        if (command === "focus") { this.poll(); this.field.focus(); }
+        if (command === "pi") run("layout.switch", { name: "dark-night-input" });
+        if (command === "paste" && this.fieldFocused) this.import("paste");
+      }
+    });
+  }
+
+  session(target) {
+    if (this.sessions.has(target)) return this.sessions.get(target);
+    const entry = { draft: empty(), history: [], historyIndex: null, original: null, message: "", imports: 0 };
+    entry.delivery = createDelivery({
+      send: snapshot => this.request("send", target, snapshot),
+      onChange: () => this.cx.notify(),
+      onDelivered: (snapshot, result) => {
+        entry.history.push(snapshot);
+        if (result.warning) this.notice(target, result.warning);
+      },
+      onFailure: ({ error, entries }) => {
+        entry.draft = recoveryDraft(entries, entry.draft);
+        entry.message = error.message || "Delivery unconfirmed. Review before sending again.";
+        if (this.target === target) this.restore(entry.draft);
+      }
+    });
+    this.sessions.set(target, entry);
+    this.cx.spawn(async () => {
+      try {
+        const result = await this.request("history", target);
+        entry.history = [...(result.history || []).filter(x => x.target === target), ...entry.history];
+      } catch (error) { this.notice(target, error.message); }
+    });
+    return entry;
+  }
+
+  current() { return sourceAgent(agents(), focused(), this.target)?.address ?? null; }
+
+  poll() {
+    const next = this.current();
+    if (next !== this.target) {
+      this.target = next;
+      this.restore(next ? this.session(next).draft : empty());
+    }
+    if (this.fieldFocused && this.target) this.complete();
+    this.refreshMetrics();
+    this.fitFooter();
+  }
+
+  restore(draft) {
+    this.lastEdit = null;
+    this.restoring = true;
+    try {
+      this.field.set_value(draft.text);
+      this.field.set_selected_range({ start: draft.text.length, end: draft.text.length });
+    } finally { this.restoring = false; }
+    this.dismiss();
+  }
+
+  changed() {
+    if (this.restoring || !this.target) return;
+    const session = this.session(this.target);
+    const after = this.field.value();
+    this.lastEdit = { target: this.target, before: session.draft.text, after, items: this.items, at: this.at };
+    session.draft.text = after;
+    session.historyIndex = null;
+    session.original = null;
+    session.message = "";
+    this.complete();
+    this.cx.notify();
+  }
+
+  dismiss() {
+    ++this.version;
+    this.items = [];
+    this.at = 0;
+    const selection = this.field.selected_range();
+    this.lookup = JSON.stringify([this.target, this.field.value(), selection.start, selection.end]);
+    this.cx.notify();
+  }
+
+  complete() {
+    const text = this.field.value(), range = this.field.selected_range(), target = this.target;
+    const token = JSON.stringify([target, text, range.start, range.end]);
+    if (token === this.lookup) return;
+    this.lookup = token;
+    const version = ++this.version;
+    this.items = [];
+    this.at = 0;
+    this.cx.notify();
+    if (!target || range.start !== range.end || !text.slice(0, range.end).includes("/")) return;
+    this.cx.timer.after(90, cx => {
+      if (version !== this.version) return;
+      cx.spawn(async () => {
+        try {
+          const result = await this.request("complete", target, { text, cursor: range.end });
+          if (version !== this.version || !this.fieldFocused || this.field.value() !== text ||
+              this.field.selected_range().end !== range.end) return;
+          this.items = result.items || [];
+          if (this.items.length) this.menuScroll.scroll_to_item(0);
+          this.cx.notify();
+        } catch (error) { if (version === this.version) this.notice(target, error.message); }
+      });
+    });
+  }
+
+  accept(index = this.at) {
+    const item = this.items[index];
+    if (!item || this.accepting) return;
+    const target = this.target, text = this.field.value(), cursor = this.field.selected_range().end;
+    this.accepting = true;
+    this.cx.spawn(async () => {
+      try {
+        const result = await this.request("apply", target, { text, cursor, item });
+        if (target !== this.target || this.field.value() !== text || this.field.selected_range().end !== cursor) return;
+        this.field.set_value(result.text);
+        this.field.set_selected_range({ start: result.cursor, end: result.cursor });
+        this.session(target).draft.text = result.text;
+        this.dismiss();
+        this.field.focus();
+      } catch (error) { this.notice(target, error.message); }
+      finally { this.accepting = false; }
+    });
+  }
+
+  notice(target, message) {
+    const state = this.sessions.get(target);
+    if (state) state.message = message;
+    this.cx.notify();
+  }
+
+  nativeSubmit(event) {
+    if (event.shift || !this.target) return;
+    // The native textarea replaces the selection with one newline *before*
+    // emitting submit. Recover the exact pre-edit text, even mid-line or
+    // with a selection; unrelated whitespace and pasted newlines stay intact.
+    const state = this.session(this.target), text = this.field.value();
+    const cursor = this.field.selected_range().end, start = cursor - 1;
+    const edit = this.lastEdit?.target === this.target && this.lastEdit.after === text ? this.lastEdit : null;
+    const before = edit?.before ?? state.draft.text;
+    const suffix = text.slice(cursor), end = before.length - suffix.length;
+    if (start < 0 || end < start || text[start] !== "\n" ||
+        before.slice(0, start) !== text.slice(0, start) || before.slice(end) !== suffix) {
+      this.notice(this.target, "Draft preserved. Press Enter again to send.");
+      return;
+    }
+    const items = edit?.items ?? this.items, at = edit?.at ?? this.at;
+    state.draft.text = before;
+    this.restore(state.draft);
+    this.field.set_selected_range({ start, end });
+    this.items = items;
+    this.at = at;
+    this.submit();
+  }
+
+  submit() {
+    if (this.items.length) { this.accept(); return; }
+    const target = this.target;
+    if (!target || target !== this.current()) { this.poll(); return; }
+    const state = this.session(target);
+    if (state.imports) { this.notice(target, "Receiving attachment…"); return; }
+    const entry = { ...state.draft, text: this.field.value(), target, session: target };
+    if (!entry.text.trim() && !entry.attachments.length) return;
+    state.draft = empty();
+    state.historyIndex = null;
+    state.original = null;
+    state.message = "";
+    this.restore(state.draft);
+    state.delivery.submit(entry);
+  }
+
+  import(operation, paths) {
+    const target = this.target;
+    if (!target || target !== this.current()) return;
+    const state = this.session(target), before = this.field.value(), range = this.field.selected_range();
+    state.imports++;
+    this.cx.spawn(async () => {
+      try {
+        const result = await this.request(operation, target, paths ? { session: target, attachments: paths } : undefined);
+        state.draft.attachments.push(...(result.attachments || []));
+        if (result.text) {
+          const current = state.draft.text;
+          const insertion = current === before ? range : { start: current.length, end: current.length };
+          state.draft.text = current.slice(0, insertion.start) + result.text + current.slice(insertion.end);
+          if (this.target === target) {
+            this.restore(state.draft);
+            const end = insertion.start + result.text.length;
+            this.field.set_selected_range({ start: end, end });
+          }
+        }
+        state.message = "";
+      } catch (error) { this.notice(target, error.message); }
+      finally { state.imports--; this.cx.notify(); }
+    });
+  }
+
+  browse(direction) {
+    if (!this.target) return;
+    const state = this.session(this.target);
+    if (!state.history.length) return;
+    const next = Math.max(0, Math.min(state.history.length, (state.historyIndex ?? state.history.length) + direction));
+    if (next === state.history.length && state.historyIndex === null) return;
+    state.original ??= state.draft;
+    const recalled = next === state.history.length ? state.original : state.history[next];
+    state.draft = { text: recalled.text, attachments: [...(recalled.attachments || [])] };
+    state.historyIndex = next === state.history.length ? null : next;
+    if (state.historyIndex === null) state.original = null;
+    this.restore(state.draft);
+  }
+
+  refreshMetrics() {
+    if (!this.target || !props()?.layoutNodeId || this.metricsBusy || Date.now() < (this.measureAfter || 0)) return;
+    this.measureAfter = Date.now() + 2000;
+    const look = settings(), bounds = window.bounds();
+    const key = JSON.stringify([look.font_family, look.font_size, look.font_weight, look.zoom,
+      look.terminal_line_height, look.terminal_cell_width, bounds.x, bounds.y, bounds.width, bounds.height]);
+    if (key === this.metricsKey) return;
+    const target = this.target;
+    this.metricsBusy = true;
+    this.cx.spawn(async () => {
+      try {
+        const result = await this.request("appearance", target, {});
+        if (!(result.row_height > 0)) throw Error("Terminal font measurements are unavailable.");
+        this.rowHeight = result.row_height;
+        this.metricsKey = key;
+        const session = this.sessions.get(target);
+        if (session?.metricError && session.message === session.metricError) session.message = "";
+        if (session) session.metricError = null;
+        this.fitFooter();
+        this.cx.notify();
+      } catch (error) {
+        const session = this.sessions.get(target);
+        if (session && !session.message) {
+          session.metricError = error.message;
+          this.notice(target, error.message);
+        }
+        this.measureAfter = Date.now() + 10000;
+      } finally { this.metricsBusy = false; }
+    });
+  }
+
+  fitFooter() {
+    const node = props()?.layoutNodeId;
+    if (!node || !this.intrinsicHeight) return;
+    const look = settings(), zoom = look.zoom || 1;
+    const size = look.font_size * zoom;
+    const height = this.rowHeight ?? size * look.terminal_line_height;
+    if (!(height > 0)) return;
+    const state = this.sessions.get(this.target);
+    const extra = Number(Boolean(state?.draft.attachments.length)) + Number(Boolean(state?.message)) + Number(Boolean(state?.delivery?.pending));
+    const pixels = Math.max(40, Math.min(160, Math.ceil((this.intrinsicHeight + height * extra + 12) / zoom)));
+    if (this.height !== pixels) {
+      this.height = pixels;
+      run("layout.resize", { id: node, px: pixels });
+      this.cx.notify();
+    }
+  }
+
+  render() {
+    const colors = theme(), look = settings();
+    const state = this.sessions.get(this.target);
+    const chips = state?.draft.attachments || [];
+    let field = Textarea.new(this.field).w_full().px(6).text_color(colors.foreground);
+    if (look.font_family) field = field.font_family(look.font_family);
+    const size = look.font_size * (look.zoom || 1);
+    if (size) field = field.text_size(size);
+    if (look.font_weight) field = field.font_weight(look.font_weight);
+    const height = this.rowHeight ?? size * look.terminal_line_height;
+    if (height > 0) field = field.line_height(height + "px").flex_none();
+    const items = this.items, rowHeight = Math.ceil(height || size) + 4;
+    const list = v_virtual_list("inline-options", items.length, rowHeight, index => items[index].value,
+      range => items.slice(range.start, range.end).map((item, offset) => {
+        const label = item.label || item.value;
+        const details = [label, item.description].filter(Boolean).join("\n");
+        return div().id("inline-option-" + item.value).h(rowHeight).px(8).text_size(size)
+          .truncate().bg(range.start + offset === this.at ? colors.selected : colors.popover)
+          .tooltip(details).accessibility_label(details).child(label);
+      }))
+      .w(280).h(Math.min(140, items.length * rowHeight)).bg(colors.popover)
+      .border_1().border_color(colors.border).track_scroll(this.menuScroll)
+      .on_item_click((value, cx) => { cx.stop_propagation(); this.accept(this.items.findIndex(item => item.value === value)); });
+    const intrinsic = div().id("inline-field-size").w_full().flex_none().on_size_change(size => {
+      this.intrinsicHeight = size.height;
+      this.fitFooter();
+    }).child(field);
+    const popup = Popup.new("inline-skills", intrinsic).anchor("bottom_left")
+      .when(this.items.length > 0, el => el.content(list));
+    let root = v_flex().id("inline-message").w_full().min_h(0).bg(colors.background).track_focus(this.handle)
+      .key_context(fieldContext)
+      .on_drop((event, cx) => { cx.stop_propagation(); if (event.paths?.length) this.import("attach", event.paths); });
+    const bind = (el, key, fn) => el.on_action(action(key), (_, cx) => { cx.stop_propagation(); fn(); });
+    root = bind(root, "submit", () => this.submit());
+    root = bind(root, "paste", () => this.import("paste"));
+    root = bind(root, "previous", () => this.browse(-1));
+    root = bind(root, "next", () => this.browse(1));
+    const context = this.items.length ? menuContext : (state?.historyIndex != null || !state?.draft.text ? historyContext : null);
+    let body = div().w_full();
+    if (context) body = body.key_context(context);
+    for (const [key, fn] of [["up", () => { this.at = Math.max(0, this.at - 1); this.menuScroll.scroll_to_item(this.at); this.cx.notify(); }],
+      ["down", () => { this.at = Math.min(this.items.length - 1, this.at + 1); this.menuScroll.scroll_to_item(this.at); this.cx.notify(); }],
+      ["accept", () => this.accept()], ["dismiss", () => this.dismiss()]]) body = bind(body, key, fn);
+    root = root.child(body.child(popup));
+    if (chips.length) root = root.child(h_flex().gap(4).children(chips.map((chip, index) =>
+      div().id("chip-" + index).px(5).text_size(size).rounded(3).bg(colors.raised).cursor_pointer()
+        .on_click(() => { state.draft.attachments.splice(index, 1); this.cx.notify(); }).child(chip.name + " ×"))));
+    if (state?.delivery?.pending) root = root.child(div().px(6).text_size(11).text_color(colors.muted).child(state.delivery.pending + " pending"));
+    if (state?.message) root = root.child(div().px(6).text_size(11).text_color(colors.muted).child(state.message));
+    return root;
+  }
+}

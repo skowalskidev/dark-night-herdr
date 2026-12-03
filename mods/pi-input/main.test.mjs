@@ -3,6 +3,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import test from "node:test";
 import { machineOf } from "../sidebar.js";
+import { sourceAgent as sharedSourceAgent } from "../input-target.js";
 
 // Load pure routing glue without a Herdr host or executing a terminal command.
 let code = fs.readFileSync(new URL("./main.js", import.meta.url), "utf8")
@@ -10,7 +11,7 @@ let code = fs.readFileSync(new URL("./main.js", import.meta.url), "utf8")
   .replaceAll("export function ", "function ")
   .replace("export default class ", "class ");
 code += "\n globalThis.api = { inputTerminal, sourceAgent, withInputTerminal, PiInputBridge };";
-const context = vm.createContext({ View: class {}, machineOf });
+const context = vm.createContext({ View: class {}, machineOf, sourceAgent: sharedSourceAgent });
 vm.runInContext(code, context);
 const { sourceAgent, withInputTerminal } = context.api;
 

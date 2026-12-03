@@ -1,54 +1,54 @@
 # Input trial implementation
 
-`composer.mjs` reuses the unmodified [Pi TUI](https://github.com/earendil-works/pi/tree/main/packages/tui)
-Editor. The dependency is pinned to 1.8.0 with an MIT licence in the lockfile. Its upstream repository
-had about 125k stars when selected. The native window uses Apple's built-in
-[NSTextView](https://developer.apple.com/documentation/appkit/nstextview), with no third-party native editor.
+Both trial frontends are docked below the active terminal. `composer.mjs` uses the unchanged
+[Pi TUI](https://github.com/earendil-works/pi/tree/main/packages/tui) Editor and provider, pinned
+at 1.8.0 under MIT. Its repository had about 125k stars when selected. `mods/native-input/main.js`
+uses the GPUI Textarea and Popup already shipped in Herdr 0.1.19. The earlier AppKit window is replaced.
 
-`core.mjs` is the single completion adapter for both frontends. It reads `backend.py` skill discovery
-on each request, gives Pi's unchanged provider the active slash token, and translates replacements
-back into the draft. Exact name words rank ahead of description words and Pi's fuzzy subsequence
-scores. Namespaces come from plugin manifests, including linked skill roots. No skill list is hardcoded.
+`core.mjs` owns completion for both frontends. It reads runtime skill files/plugin manifests through
+`backend.py`, sends the active slash token to Pi’s provider and maps replacement into the whole draft.
+Exact name words precede description words and fuzzy subsequence scores. No skill catalog is stored.
 
-`backend.py` owns XDG state, permissions, per-recipient history, current-agent lookup and `hc` send.
-It reads generic user skill roots (`~/.agents/skills`, `~/.claude/skills`, plugin installs), copies
-attachments and rejects changed recipients, shells and other sessions' attachments. Remote images
-transfer before sending. No message is sent on completion, paste or drop.
+Canonical `mods/input-delivery.js` owns the ordered submission queue and failure recovery. A submitted
+snapshot keeps its recipient and attachments; it never owns the new editable draft. Local feedback
+is independent of `hc send` acknowledgment. The backend retains agent identity, attachment ownership,
+remote transfer and Herdr’s dialog/draft checks. Pending is never labeled delivered, and uncertainty
+never triggers an automatic retry. Canonical `mods/input-target.js` resolves the active recipient.
 
-`Clipboard.swift` is compiled into the terminal helper and native window. It tries image bytes,
-file URLs, then paste-compatible promises. The native window adds the real AppKit drag-destination
-callback for [promised files](https://developer.apple.com/documentation/appkit/nsfilepromisereceiver).
-[Universal Clipboard](https://support.apple.com/102430) can transport images but does not guarantee a
-single representation. [Pasteboard access](https://developer.apple.com/documentation/appkit/nspasteboard/accessbehavior-swift.enum)
-depends on the user's privacy choice and whether access is user-originated. A native window is no
-proof that an inaccessible source file can be read.
+The GPUI adapter cannot write to a subprocess’s stdin directly. It creates a private per-view request
+folder, writes one request file and launches the shared Node adapter with its path. That adapter
+validates the owned private folder, regular file and bounded size, sets 0600 and removes the request
+before dispatch. Draft text never appears in process arguments. Runtime helper copies are generated
+from canonical sources because Herdr rejects imports that resolve outside the mod folder.
 
-Run portable checks after the project-local dependency is installed:
+Pi uses its upstream alternate-screen layout with a bounded editor viewport. Suggestions cannot
+push the pane into scrollback. GPUI uses its built-in popup and scroll handle; suggestions stay
+outside document flow. The popup anchors to the field because a public caret rectangle is absent.
+
+`Clipboard.swift` is the shared paste-time reader: PNG/TIFF/JPEG bytes, file URLs, then paste-compatible
+promises. It immediately copies to owned 0700 directories/0600 files. A private file URL is no permission
+bypass. A source that exposes only inaccessible bytes or a drag-only promise may require a saved file.
+See Apple’s [pasteboard](https://developer.apple.com/documentation/appkit/nspasteboard) and
+[file promise](https://developer.apple.com/documentation/appkit/nsfilepromisereceiver) APIs.
+The physical [Universal Clipboard](https://support.apple.com/102430) check remains separate from fixtures.
+
+`FontMetrics.swift` reuses Herdr’s face metrics and device-pixel rounding. It registers the upstream
+OFL faces only in its process and reports row/cell dimensions; no system font is installed. Source
+versions and hashes are in `assets/input-fonts/`. Backend settings resolution follows the active
+layout and live font size. GPUI applies current settings and remeasures on change. Per-field ligature
+control and exact fractional-row rendering are limits of the exposed Textarea API.
 
 ```sh
 bash scripts/test-input.sh
 ```
 
-Expect Python backend/installer, JavaScript completion and layout routing checks to pass.
-On macOS, `bash scripts/test-input.sh --native` also compiles and runs named-pasteboard and actual
-NSTextView fixtures. These use private temporary data and never read the general clipboard.
-Run native checks under the machine's normal build-capacity controller when one is configured.
-Use a separate `HERDR_APP_HOME`, `HC_SOCKET`, `HC_SESSION`, `XDG_STATE_HOME` and `XDG_RUNTIME_DIR`
-for full UI checks, with stand-in agents. The real iPhone paste is the final manual trial.
+Expect backend, installer, completion, submission and both layout adapters to pass. On macOS,
+`bash scripts/test-input.sh --native` adds named-pasteboard and font-metric fixtures. These use temporary
+owned data and never read the general clipboard. Run native checks under a build-capacity controller
+when configured. Use separate HERDR_APP_HOME, HC_SOCKET, HC_SESSION and XDG state/runtime homes for
+GUI proof. Herdr’s `check` renders once; it does not replace viewing the actual field.
 
-Both inputs follow Herdr’s resolved terminal appearance. Pi runs in a Herdr terminal pane, so the
-same rendering engine applies font, size, weight, ligatures and row height to both terminal panes.
-The native window reads the active layout and settings through `backend.py appearance` at startup
-and every two seconds. Missing custom keys use Herdr’s built-in defaults; custom values always win. It preserves the draft and selection while applying changes.
-
-Herdr embeds its default text fonts inside its executable. The native app therefore bundles the
-same upstream font files and registers them only in its own process. The OFL licences, upstream
-version and hashes live in `assets/input-fonts/`. Fonts from Herdr’s user and mod font directories
-are also registered in the native process. No system font is installed. If a selected font cannot
-be resolved, the window reports that error. Its row height uses Herdr’s font metrics and device-pixel
-rounding rather than multiplying the point size. See the tagged upstream
-[settings](https://github.com/herdrdev/herdr-app/blob/v0.1.18/src/settings.rs) and
-[terminal renderer](https://github.com/herdrdev/herdr-app/blob/v0.1.18/src/terminal.rs).
-
-The Pi bridge imports the canonical `mods/sidebar.js` machine classifier. Its source symlink is
-materialized as an ordinary file by the input installer because Herdr rejects imports outside a mod.
+Primary behavior references: [Warp’s docked input](https://docs.warp.dev/terminal/appearance/input-position/),
+[VS Code’s suggestion layout](https://github.com/microsoft/vscode/blob/379592597900b25a7498735d5a0e70f4e434dbec/src/vs/workbench/services/suggest/browser/simpleSuggestWidget.ts#L755-L865),
+[Zed’s local send event](https://github.com/zed-industries/zed/blob/0df3247a974614936f54feb8eab682ba61ced894/crates/agent_ui/src/message_editor.rs#L1000-L1007)
+and [Herdr’s delivery guards](https://github.com/herdrdev/herdr-core/blob/master/schema/README.md).

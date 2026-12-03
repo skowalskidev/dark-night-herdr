@@ -249,8 +249,22 @@ def appearance(home):
     result["terminal_line_height"] = max(0.8, min(2.0, result["terminal_line_height"]))
     result["font_weight"] = max(100, min(900, result["font_weight"]))
     directories = [app_home / "fonts", *sorted((app_home / "mods").glob("*/fonts"))]
-    return {**result, "font_size": size, "font_ligatures": person.get("font_ligatures", False),
+    result = {**result, "font_size": size, "font_ligatures": person.get("font_ligatures", False),
             "font_fallback": defaults["font"], "font_directories": [str(path) for path in directories if path.is_dir()]}
+    helper = input_state(home, create=False) / "bin/font-metrics"
+    if helper.is_file():
+        ratio = layout.get("terminal_cell_width", person.get("terminal_cell_width", 1.0))
+        style = dict(result, terminal_cell_width=max(0.8, min(2.0, ratio)),
+                     bundled_fonts=str(Path(__file__).resolve().parents[2] / "assets/input-fonts"))
+        try:
+            measured = subprocess.run([str(helper)], input=json.dumps(style).encode(), capture_output=True, timeout=5)
+        except subprocess.TimeoutExpired:
+            raise ValueError("Terminal font measurement timed out.") from None
+        if measured.returncode:
+            raise ValueError("Cannot measure the active terminal font.")
+        metrics = json.loads(measured.stdout)
+        result.update({k: metrics[k] for k in ("row_height", "cell_width", "scale", "resolved_font")})
+    return result
 
 
 def check_target(hc, target):
@@ -329,12 +343,12 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="action", required=True)
-    for action in ("skills", "attach", "paste", "send", "history", "target", "capture-folder", "appearance"):
+    for action in ("skills", "attach", "paste", "send", "history", "target", "capture-folder", "appearance", "request-folder"):
         sub = commands.add_parser(action)
         sub.add_argument("--home", type=Path)
-        if action not in {"skills", "target", "appearance"}:
+        if action not in {"skills", "target", "appearance", "request-folder"}:
             sub.add_argument("--session")
-        if action in {"attach", "send"}:
+        if action in {"attach", "send", "appearance"}:
             sub.add_argument("--input-json", action="store_true")
         if action == "attach":
             sub.add_argument("paths", nargs="*")
@@ -343,6 +357,9 @@ def main():
             sub.add_argument("--text", default="")
             sub.add_argument("--attachment", action="append", default=[])
     args = parser.parse_args()
+    if args.action == "request-folder":
+        root = private_dir(input_state(args.home) / "requests")
+        return {"destination": tempfile.mkdtemp(prefix="view-", dir=root)}
     if args.action == "appearance":
         return appearance(args.home)
     if args.action == "target":
@@ -364,8 +381,8 @@ def main():
     if args.action == "history":
         return {"history": load_history(base)}
     if args.action == "paste":
-        helper = os.environ.get("HERDR_CLIPBOARD")
-        if not helper:
+        helper = os.environ.get("HERDR_CLIPBOARD") or str(input_state(args.home, create=False) / "bin/clipboard")
+        if not os.access(helper, os.X_OK):
             raise ValueError("Clipboard helper unavailable.")
         folder = Path(tempfile.mkdtemp(dir=base))
         try:

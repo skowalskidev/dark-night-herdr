@@ -59,6 +59,14 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "SKILL.md").write_text(f"---\nname: {name}\ndescription: >\n  {desc}\n---\nbody")
 
+    def test_private_request_directories_are_per_view(self):
+        dirs = [Path(self.call("request-folder")["destination"]) for _ in range(2)]
+        self.assertNotEqual(*dirs)
+        for folder in dirs:
+            self.assertEqual(folder.parent, self.home / ".local/state/dark-night-herdr/input/requests")
+            self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+        self.assertFalse(self.calls())
+
     def test_explicit_home_isolates_global_xdg_state(self):
         xdg = self.home / "xdg"
         self.env["XDG_STATE_HOME"] = str(xdg)
@@ -110,6 +118,14 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
         current = self.call("appearance")
         self.assertEqual((current["font"], current["font_weight"], current["font_ligatures"],
                           current["terminal_line_height"]), ("JetBrains Mono", 500, False, 1.0))
+        helper = self.home / ".local/state/dark-night-herdr/input/bin/font-metrics"
+        helper.parent.mkdir(parents=True)
+        helper.write_text("#!/usr/bin/env python3\nimport sys,json\nstyle=json.load(sys.stdin)\n"
+                          "assert 'window_bounds' not in style and style['bundled_fonts'].endswith('assets/input-fonts')\n"
+                          "print(json.dumps(dict(scale=2, row_height=22, cell_width=8,resolved_font=style['font'])))\n")
+        helper.chmod(0o700)
+        measured = self.call("appearance", data={"window_bounds":{"x":50,"y":10,"width":100,"height":80}})
+        self.assertEqual((measured["row_height"], measured["cell_width"], measured["scale"]), (22,8,2))
         self.assertFalse(self.calls())
 
     def test_active_target_and_native_capture_folder(self):

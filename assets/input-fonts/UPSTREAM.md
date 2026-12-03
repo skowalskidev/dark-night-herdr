@@ -4,7 +4,7 @@ Unmodified font resources from Herdr v0.1.18, matching its bundled text faces.
 Source: https://github.com/herdrdev/herdr-app/tree/v0.1.18/assets/fonts
 
 These files are covered by the accompanying SIL Open Font License files.
-The native input registers them only for its own process; no system font is installed.
+The font-metrics helper registers them only for its own process; no system font is installed.
 Font selection remains driven by Herdr settings and its current layout.
 
 SHA-256:
