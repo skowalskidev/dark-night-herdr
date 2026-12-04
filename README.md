@@ -3,14 +3,18 @@
 <!-- features -->
 Herdr on pure black, built around one Orchestrator agent.  
 • Orchestrator first: talk to one agent that manages every other agent and space.  
-• Team section: the Orchestrator (crown) and Reviewer (eye) stay at the top.  
-• Agent counts: agents here, in the cloud, and waiting on you.  
-• Remote tags: a blue cloud and the machine name on anything remote.  
-• Message field: write to any agent, paste images, pick skills with Tab.  
-• Pure black theme: pastel colours, JetBrains Mono, no focus rings.
+• Message field: pasted images as thumbnails with a hover preview, skills by Tab, Enter or arrows, click anywhere to focus.  
+• Pure black theme: pastel colours, JetBrains Mono.  
+• Team section: the Orchestrator (crown) and Reviewer (eye) on top.  
+• Agent counts: here, in the cloud, waiting on you.  
+• Remote tags: blue cloud and machine name.  
+• No focus rings.
 <!-- /features -->
 
 ![Dark Night in Herdr: spaces, agents and a coding agent's pane](preview.png)
+
+![The message field holding three pasted images as thumbnails](preview-images.png)  
+Images pasted into the message field show as thumbnails; hover one for a larger view.
 
 ## Install with an AI agent
 
@@ -88,6 +92,7 @@ scripts/palette.py      # rewrite palette.md from the theme
 scripts/features.py     # copy the feature list above into RECIPE.md (the herdr.dev card)
 scripts/screenshot.sh   # retake assets/preview.png (terminal colours)
 scripts/workspace.sh    # retake preview.png: installs from this repo into a throwaway window
+scripts/workspace.sh --images   # retake preview-images.png: the same window, three images pasted
 ```
 
 Both screenshot
@@ -96,6 +101,8 @@ work. `workspace.sh` also uses a stand-in home with neutral repos and worktrees,
 `claude` with hc-run children, and frames Herdr's own render in the window's macOS chrome
 (`scripts/window.swift`). Before shooting, `scripts/settle.py` waits until the terminal keeps its pane's
 size for 1 s, the stand-in has drawn at that width and the agent icons have loaded (30 s, then it fails).
+With `--images` it pastes `scripts/demo-images/` into the message field from its own named pasteboard (never
+your clipboard) and brings the window to the front once, which needs the Automation permission for System Events.
 Both need Herdr on macOS; `workspace.sh` also needs swiftc and screen recording allowed for your terminal. `node mods/roles.test.mjs` tests the role rules.
 
 The installer removes only the old theme-owned silent sound paths; other alert preferences remain unchanged.
