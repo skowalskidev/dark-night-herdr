@@ -14,7 +14,7 @@ const wait = () => new Promise(resolve => setImmediate(resolve));
 
 function fixture(command = null) {
   let expected = "t1", text = "", range = { start: 0, end: 0 };
-  const tasks = [], sends = [], callbacks = {}, commands = [];
+  const tasks = [], sends = [], callbacks = {}, commands = [], bindings = [];
   const context = vm.createContext({ View: class {}, inputOutline, VirtualListScrollHandle: { new: () => ({ scroll_to_item() {} }) }, sourceAgent, createDelivery, recoveryDraft, createSkillIndex,
     checking: () => command === null,
     nextCommand: () => { if (command) { const value = command; command = ""; return Promise.resolve(value); } return new Promise(() => {}); },
@@ -25,7 +25,7 @@ function fixture(command = null) {
       set_value(v) { text = v; callbacks.change?.(); }, set_selected_range(v) { range = v; },
       set_auto_grow() {}, set_soft_wrap() {}, focus() {}, on(key, fn) { callbacks[key] = fn; } }) } });
   vm.runInContext(code + "\nglobalThis.Inline = InlineInput;", context);
-  const cx = { notify() {}, focus_handle() {}, bind_keys() {}, timer: { after() {}, every() {} },
+  const cx = { notify() {}, focus_handle() {}, bind_keys(list) { bindings.push(...list); }, timer: { after() {}, every() {} },
     sleep: () => new Promise(() => {}), spawn(fn) { const promise = Promise.resolve().then(() => fn(cx)); tasks.push(promise); } };
   const app = new context.Inline();
   app.init({}, cx);
@@ -37,7 +37,7 @@ function fixture(command = null) {
     throw Error(action);
   };
   app.poll();
-  return { app, sends, commands, changeTarget(value) { expected = value; app.poll(); },
+  return { app, sends, commands, bindings, changeTarget(value) { expected = value; app.poll(); },
     type(v) { app.field.set_selected_range({ start: v.length, end: v.length }); app.field.set_value(v); }, value: () => text };
 }
 
@@ -323,6 +323,40 @@ test("terminal background remains the source while field text stays readable in 
  assert.equal(frame.background,colors.background);
  assert.equal(frame.foreground,colors.accent_foreground);
  assert.equal(frame.muted,colors.accent_foreground);
+});
+
+test("Tab, arrows and Escape are bound on the textarea's own context, not through ancestors", () => {
+  const f = fixture();
+  const byKey = Object.fromEntries(f.bindings.map(b => [b.keystroke, b]));
+  for (const [keystroke, name] of [["tab", "accept"], ["up", "up"], ["down", "down"], ["escape", "dismiss"], ["ctrl-p", "previous"], ["ctrl-n", "next"]]) {
+    assert.equal(byKey[keystroke]?.action, "herdr_inline_" + name, keystroke);
+    assert.equal(byKey[keystroke].context, "Input", keystroke);
+  }
+  assert.equal(byKey.enter, undefined, "Enter arrives as the textarea's submit event");
+});
+
+test("Tab accepts the highlighted suggestion, arrows move it, and the keys fall through when no menu is open", async () => {
+  const f = fixture();
+  await f.app.index.start();
+  f.type("/tools");
+  assert.equal(f.app.items.length, 2);
+  const menu = f.app.keyActions();
+  assert.deepEqual(Object.keys(menu).sort(), ["accept", "dismiss", "down", "up"]);
+  menu.down();
+  assert.equal(f.app.at, 1);
+  menu.up(); menu.up();
+  assert.equal(f.app.at, 0);
+  f.app.keyActions().down();
+  f.app.keyActions().accept();
+  assert.equal(f.value(), "/" + "tools:work-full ");
+  assert.equal(f.app.items.length, 0);
+  assert.deepEqual(Object.keys(f.app.keyActions()), [], "a typed draft leaves Tab and arrows to the textarea");
+  assert.equal(f.sends.length, 0);
+  f.type("/tools");
+  f.app.keyActions().dismiss();
+  assert.deepEqual(Object.keys(f.app.keyActions()), []);
+  f.type("");
+  assert.deepEqual(Object.keys(f.app.keyActions()).sort(), ["down", "up"], "an empty draft recalls history");
 });
 
 test("message outline uses the remote-machine blue, full when focused and dimmer at rest, in dark and light themes", () => {

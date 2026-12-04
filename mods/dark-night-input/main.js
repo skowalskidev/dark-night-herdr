@@ -7,9 +7,23 @@ import { createSkillIndex } from "./skill-index.js";
 import { frameStyle, inputOutline } from "./styles.js";
 
 const fieldContext = "HerdrInlineMessage";
-const menuContext = "HerdrInlineChoices";
-const historyContext = "HerdrInlineHistory";
 const action = key => "herdr_inline_" + key;
+
+// The textarea's own key context is "Input", and its parent elements (the
+// Popup that anchors the menu, the textarea frame) sit between it and ours, so
+// an ancestor predicate such as "HerdrInlineChoices > Input" never matched and
+// Tab, arrows and Escape fell to the textarea's built-in bindings. Bind the
+// menu and history keys on the Input itself: a later binding wins over base's
+// at the same depth, and keyActions() registers a handler only while the menu
+// or history is active, so in every other state, and in every other Input, the
+// action finds no handler and the key falls through to the textarea. Enter
+// arrives as the textarea's submit event and Cmd+V through keys.json.
+export function keyBindings() {
+  const binding = (keystroke, key) => ({ keystroke, action: action(key), context: "Input" });
+  return [
+    binding("ctrl-p", "previous"), binding("ctrl-n", "next"), binding("up", "up"), binding("down", "down"), binding("tab", "accept"), binding("escape", "dismiss")
+  ];
+}
 const empty = () => ({ text: "", attachments: [] });
 
 function decode(result) {
@@ -85,14 +99,7 @@ export default class InlineInput extends View {
     this.field.on("blur", () => { this.fieldFocused = false; this.dismiss(); });
     this.field.on("paste_other", () => this.import("paste"));
     this.field.on("submit", event => this.nativeSubmit(event));
-    const binding = (keystroke, key, context) => ({ keystroke, action: action(key), context: context + " > Input" });
-    cx.bind_keys([
-      binding("enter", "submit", fieldContext), binding("cmd-v", "paste", fieldContext),
-      binding("ctrl-p", "previous", fieldContext), binding("ctrl-n", "next", fieldContext),
-      binding("up", "up", menuContext), binding("down", "down", menuContext),
-      binding("tab", "accept", menuContext), binding("escape", "dismiss", menuContext),
-      binding("up", "previous", historyContext), binding("down", "next", historyContext)
-    ]);
+    cx.bind_keys(keyBindings());
     if (checking()) return;
     void this.index.start();
     this.poll();
@@ -207,6 +214,19 @@ export default class InlineInput extends View {
       this.field.set_selected_range({ start: result.cursor, end: result.cursor });
       this.field.focus();
     } catch (error) { this.notice(this.target, error.message); }
+  }
+
+  // Which keys the field claims right now: the suggestion menu's while it is
+  // open, history recall while the draft is empty or recalled, none otherwise.
+  keyActions() {
+    const state = this.sessions.get(this.target);
+    const move = to => { this.at = to; this.menuScroll.scroll_to_item(to); this.cx.notify(); };
+    if (this.items.length) return {
+      up: () => move(Math.max(0, this.at - 1)), down: () => move(Math.min(this.items.length - 1, this.at + 1)),
+      accept: () => this.accept(), dismiss: () => this.dismiss()
+    };
+    if (state?.historyIndex != null || !state?.draft.text) return { up: () => this.browse(-1), down: () => this.browse(1) };
+    return {};
   }
 
   notice(target, message) {
@@ -445,16 +465,10 @@ export default class InlineInput extends View {
       .key_context(fieldContext)
       .on_drop((event, cx) => { cx.stop_propagation(); if (event.paths?.length) this.import("attach", event.paths); });
     const bind = (el, key, fn) => el.on_action(action(key), (_, cx) => { cx.stop_propagation(); fn(); });
-    root = bind(root, "submit", () => this.submit());
-    root = bind(root, "paste", () => this.import("paste"));
     root = bind(root, "previous", () => this.browse(-1));
     root = bind(root, "next", () => this.browse(1));
-    const context = this.items.length ? menuContext : (state?.historyIndex != null || !state?.draft.text ? historyContext : null);
     let body = div().w_full();
-    if (context) body = body.key_context(context);
-    for (const [key, fn] of [["up", () => { this.at = Math.max(0, this.at - 1); this.menuScroll.scroll_to_item(this.at); this.cx.notify(); }],
-      ["down", () => { this.at = Math.min(this.items.length - 1, this.at + 1); this.menuScroll.scroll_to_item(this.at); this.cx.notify(); }],
-      ["accept", () => this.accept()], ["dismiss", () => this.dismiss()]]) body = bind(body, key, fn);
+    for (const [key, fn] of Object.entries(this.keyActions())) body = bind(body, key, fn);
     root = root.child(body.child(popup));
     if (chips.length) root = root.child(h_flex().id("attachment-strip").gap(6).px(6).py(3)
       .h(70 * (look.zoom || 1)).flex_none().overflow_x_scrollbar()
