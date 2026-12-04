@@ -104,7 +104,9 @@ why=""
 clean() {
   connected || { why="the stand-in machine is not connected"; return 1; }
   now="$(python3 "$root/scripts/settle.py" size "$term")"
-  [ "$now" = "$size" ] || { why="the Orchestrator's terminal changed from $size to $now"; return 1; }
+  # The message field mounts late and takes the pane's bottom rows: redraw at the new size, then retry.
+  [ "$now" = "$size" ] || { why="the Orchestrator's terminal changed from $size to $now"; size="$now"
+    hc keys "$term" enter >/dev/null; python3 "$root/scripts/settle.py" screen "$term" "$size" || true; return 1; }
   herdr-app status | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("space") == sys.argv[1] and not d.get("overlays") else 1)' "$orch" \
     || { why="another space or an overlay was showing: $(herdr-app status | tr -d '\n')"; return 1; }
 }
