@@ -4,7 +4,7 @@ import { appHome, readTextFile, agents, checking, exec, focused, nextCommand, pr
 import { sourceAgent } from "./input-target.js";
 import { createDelivery, recoveryDraft } from "./input-delivery.js";
 import { createSkillIndex } from "./skill-index.js";
-import { frameStyle } from "./styles.js";
+import { frameStyle, inputOutline } from "./styles.js";
 
 const fieldContext = "HerdrInlineMessage";
 const menuContext = "HerdrInlineChoices";
@@ -441,7 +441,7 @@ export default class InlineInput extends View {
     const popup = Popup.new("inline-skills", intrinsic).anchor("bottom_left")
       .when(this.items.length > 0, el => el.content(list));
     let root = v_flex().id("inline-message").w_full().h_full().min_h(0).bg(frame.background).text_color(frame.foreground)
-      .border_1().border_color(frame.border).rounded(frame.radius).p(4).track_focus(this.handle)
+      .border_1().border_color(inputOutline(colors, this.fieldFocused)).rounded(frame.radius).p(4).track_focus(this.handle)
       .key_context(fieldContext)
       .on_drop((event, cx) => { cx.stop_propagation(); if (event.paths?.length) this.import("attach", event.paths); });
     const bind = (el, key, fn) => el.on_action(action(key), (_, cx) => { cx.stop_propagation(); fn(); });

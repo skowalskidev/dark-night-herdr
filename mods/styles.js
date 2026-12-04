@@ -10,6 +10,14 @@ export function frameStyle(colors, pane = {}, focused = false) {
     radius: Number.isFinite(pane.radius) ? Math.max(0, pane.radius) : 0 };
 }
 
+// The message field's outline: the remote-machine blue (accent where a theme has
+// none), full strength while focused and half-mixed into the background at rest,
+// so the field always reads as your own input and focus still shows.
+export function inputOutline(colors, focused = false) {
+  const blue = colors.remote ?? colors.accent ?? colors.border;
+  return focused ? blue : mix(blue, colors.background, 0.5);
+}
+
 function rgb(color) {
   const value = typeof color === "string" ? color.replace(/^#/, "") : "";
   if (!/^(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value)) return null;

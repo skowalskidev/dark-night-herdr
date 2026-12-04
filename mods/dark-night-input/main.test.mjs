@@ -5,7 +5,7 @@ import test from "node:test";
 import { sourceAgent } from "../input-target.js";
 import { createDelivery, recoveryDraft } from "../input-delivery.js";
 import { createSkillIndex } from "../skill-index.js";
-import { frameStyle } from "../styles.js";
+import { frameStyle, inputOutline, contrastRatio } from "../styles.js";
 
 const code = fs.readFileSync(new URL("main.js", import.meta.url), "utf8")
   .replace(/^import .*;$/gm, "").replaceAll("export function ", "function ")
@@ -15,7 +15,7 @@ const wait = () => new Promise(resolve => setImmediate(resolve));
 function fixture(command = null) {
   let expected = "t1", text = "", range = { start: 0, end: 0 };
   const tasks = [], sends = [], callbacks = {}, commands = [];
-  const context = vm.createContext({ View: class {}, VirtualListScrollHandle: { new: () => ({ scroll_to_item() {} }) }, sourceAgent, createDelivery, recoveryDraft, createSkillIndex,
+  const context = vm.createContext({ View: class {}, inputOutline, VirtualListScrollHandle: { new: () => ({ scroll_to_item() {} }) }, sourceAgent, createDelivery, recoveryDraft, createSkillIndex,
     checking: () => command === null,
     nextCommand: () => { if (command) { const value = command; command = ""; return Promise.resolve(value); } return new Promise(() => {}); },
     run: (...args) => commands.push(args), props: () => ({ root: "/fixture" }),
@@ -323,4 +323,17 @@ test("terminal background remains the source while field text stays readable in 
  assert.equal(frame.background,colors.background);
  assert.equal(frame.foreground,colors.accent_foreground);
  assert.equal(frame.muted,colors.accent_foreground);
+});
+
+test("message outline uses the remote-machine blue, full when focused and dimmer at rest, in dark and light themes", () => {
+  const dark = { remote: "#7ab8f5", accent: "#ffffff", border: "#333333", background: "#000000" };
+  const light = { accent: "#274c99", border: "#cccccc", background: "#fafafa" };
+  assert.equal(inputOutline(dark, true), dark.remote);
+  assert.equal(inputOutline(light, true), light.accent, "a theme without remote uses its accent, as the machine labels do");
+  for (const colors of [dark, light]) {
+    const rest = inputOutline(colors, false), focus = inputOutline(colors, true);
+    assert.notEqual(rest, focus);
+    assert.ok(contrastRatio(focus, colors.background) > contrastRatio(rest, colors.background), "focus is the stronger outline");
+    assert.ok(contrastRatio(rest, colors.background) > 1.3, "the resting outline stays visible");
+  }
 });
