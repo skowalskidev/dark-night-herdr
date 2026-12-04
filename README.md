@@ -3,11 +3,12 @@
 <!-- features -->
 Herdr on pure black, built around one Orchestrator agent.  
 • Orchestrator first: talk to one agent that manages every other agent and space.  
-• Team section: the Orchestrator (crown) and Reviewer (eye) stay at the top.  
-• Agent counts: agents here, in the cloud, and waiting on you.  
-• Remote tags: a blue cloud and the machine name on anything remote.  
-• Message field: write to any agent, paste images, pick skills with Tab.  
-• Pure black theme: pastel colours, JetBrains Mono, no focus rings.
+• Message field: pasted images as thumbnails with a hover preview, skills by Tab, Enter or arrows, click anywhere to focus.  
+• Pure black theme: pastel colours, JetBrains Mono.  
+• Team section: the Orchestrator (crown) and Reviewer (eye) on top.  
+• Agent counts: here, in the cloud, waiting on you.  
+• Remote tags: blue cloud and machine name.  
+• No focus rings.
 <!-- /features -->
 
 ![Dark Night in Herdr: spaces, agents and a coding agent's pane](preview.png)
