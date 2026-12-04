@@ -11,11 +11,10 @@ export function frameStyle(colors, pane = {}, focused = false) {
 }
 
 // The message field's outline: the exact remote-machine blue the sidebar's
-// machine labels use (accent where a theme has none), in both states so the
-// field always reads as your own input. Focus shows as a thicker line, never
-// another hue; the padding shrinks by the same amount so nothing moves.
-export function inputOutline(colors, focused = false) {
-  return { color: colors.remote ?? colors.accent ?? colors.border, width: focused ? 2 : 1, padding: focused ? 3 : 4 };
+// machine labels use (accent where a theme has none). Focus never changes it;
+// the caret alone shows where typing goes.
+export function inputOutline(colors) {
+  return { color: colors.remote ?? colors.accent ?? colors.border, width: 1, padding: 4 };
 }
 
 function rgb(color) {

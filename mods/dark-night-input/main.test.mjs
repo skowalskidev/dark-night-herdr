@@ -359,15 +359,14 @@ test("Tab accepts the highlighted suggestion, arrows move it, and the keys fall 
   assert.deepEqual(Object.keys(f.app.keyActions()).sort(), ["down", "up"], "an empty draft recalls history");
 });
 
-test("message outline is the sidebar's exact remote blue in both states; focus only thickens it", () => {
+test("message outline is the sidebar's exact remote blue, 1px, identical focused and at rest", () => {
   const dark = { remote: "#7ab8f5", accent: "#ffffff", border: "#333333", background: "#000000" };
   const light = { accent: "#274c99", border: "#cccccc", background: "#fafafa" };
   for (const [colors, blue] of [[dark, dark.remote], [light, light.accent]]) {
-    const rest = inputOutline(colors, false), focus = inputOutline(colors, true);
-    assert.equal(rest.color, blue); assert.equal(focus.color, blue);
-    assert.ok(focus.width > rest.width);
-    assert.equal(focus.width + focus.padding, rest.width + rest.padding, "the content does not move on focus");
+    assert.deepEqual(inputOutline(colors), { color: blue, width: 1, padding: 4 });
   }
+  assert.doesNotMatch(code, /inputOutline\([^)]*,/, "the field passes no focus state to its outline");
+  assert.doesNotMatch(code, /border_2/, "the field never draws a thicker focus outline");
 });
 
 // A stand-in for any gpui element: every builder returns the element, and
@@ -429,6 +428,7 @@ test("a press anywhere on the frame focuses the field at the end; text, thumbnai
   f.app.fieldFocused = true;
   const focusedRoot = renderTree(f.app, colors).find(n => n.calls.id?.[0] === "inline-message");
   assert.equal(focusedRoot.calls.border_color[0], colors.remote, "same blue when focused");
-  assert.ok("border_2" in focusedRoot.calls && !("border_1" in focusedRoot.calls));
+  for (const call of ["border_1", "border_2", "border_color", "p", "rounded"])
+    assert.deepEqual(focusedRoot.calls[call], root.calls[call], call + " is identical focused and at rest");
   f.app.field.focus = focus;
 });

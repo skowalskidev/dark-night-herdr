@@ -28,6 +28,8 @@ class InputInstallationTests(unittest.TestCase):
         self.assertNotIn("root",footer["content"]["props"])
         for key, value in footer["content"]["props"]["paneFrame"].items():
             self.assertEqual(pane["content"]["pane"][key], value)
+        frame = pane["content"]["pane"]
+        self.assertEqual(frame["focus"], frame["border"], "a focused pane looks exactly like it does at rest")
 
     def test_installs_in_an_isolated_profile_and_second_run_is_read_only(self):
         with tempfile.TemporaryDirectory() as tmp:

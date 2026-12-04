@@ -471,9 +471,9 @@ export default class InlineInput extends View {
     }).child(field);
     const popup = Popup.new("inline-skills", intrinsic).anchor("bottom_left")
       .when(this.items.length > 0, el => el.content(list));
-    const outline = inputOutline(colors, this.fieldFocused);
+    const outline = inputOutline(colors);
     let root = v_flex().id("inline-message").w_full().h_full().min_h(0).bg(frame.background).text_color(frame.foreground)
-      [outline.width === 2 ? "border_2" : "border_1"]().border_color(outline.color).rounded(frame.radius).p(outline.padding).track_focus(this.handle)
+      .border_1().border_color(outline.color).rounded(frame.radius).p(outline.padding).track_focus(this.handle)
       .on_click(() => this.focusEnd())
       .key_context(fieldContext)
       .on_drop((event, cx) => { cx.stop_propagation(); if (event.paths?.length) this.import("attach", event.paths); });
