@@ -9,6 +9,12 @@
 //     system's, but a window in the background is not repainted, so its content is stale. The output takes
 //     the corners' transparency and the buttons' places from window.png, the content from frame.png, and
 //     colours the buttons as macOS does for the window in front (close, minimise, zoom).
+//   window paste <pasteboard> <file.png>... | window paste <pasteboard> --text <text>
+//     Fill a named pasteboard (never the general one) with images or text, for the message field's
+//     helper to read as a paste.
+//   window colours <png> <x> <y> <w> <h>   distinct colours (4 bits a channel) in that rectangle, in pixels:
+//                                          an image shows many, an empty placeholder few
+import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -97,6 +103,27 @@ case (5, "frame"):
         CGImageDestinationAddImage(dest, img, nil)
         guard CGImageDestinationFinalize(dest) else { fail("cannot write \(a[4])") }
     }
+case (_, "paste") where a.count >= 4:
+    let board = NSPasteboard(name: .init(a[2]))
+    board.clearContents()
+    if a[3] == "--text" {
+        guard a.count == 5, board.setString(a[4], forType: .string) else { fail("cannot write the text") }
+    } else {
+        let items = a.dropFirst(3).map { path -> NSPasteboardItem in
+            guard let data = FileManager.default.contents(atPath: path) else { fail("cannot read \(path)") }
+            let item = NSPasteboardItem(); item.setData(data, forType: .png); return item
+        }
+        guard board.writeObjects(items) else { fail("cannot write the images") }
+    }
+case (7, "colours"):
+    let img = load(a[2]), r = a[3...6].compactMap { Int($0) }
+    guard r.count == 4 else { fail("colours needs x y w h") }
+    var seen = Set<Int>()
+    for y in max(0, r[1])..<min(img.h, r[1] + r[3]) { for x in max(0, r[0])..<min(img.w, r[0] + r[2]) {
+        let i = (y * img.w + x) * 4
+        seen.insert(Int(img.px[i] >> 4) << 8 | Int(img.px[i + 1] >> 4) << 4 | Int(img.px[i + 2] >> 4))
+    }}
+    print(seen.count)
 default:
-    fail("usage: window id <pid> | window count <png> <r,g,b> | window frame <frame.png> <window.png> <out.png>")
+    fail("usage: window id <pid> | window count <png> <r,g,b> | window frame <frame.png> <window.png> <out.png> | window paste <pasteboard> <png>... | window paste <pasteboard> --text <text> | window colours <png> <x> <y> <w> <h>")
 }

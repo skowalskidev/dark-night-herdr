@@ -11,17 +11,24 @@
 # window's macOS chrome from screencapture (scripts/window.swift frame).
 # Needs Herdr (herdr-app) on macOS, swiftc (Xcode command line tools), and screen recording allowed for
 # the terminal running it.
-# Usage: scripts/workspace.sh
+# With --images it writes preview-images.png instead: the same workspace with a message and three sample
+# night-sky images (scripts/demo-images/) pasted into the message field from a private named pasteboard,
+# Herdr comes to the front for it (System Events, so the terminal needs the Automation permission): the
+# field takes focus, and so a paste, only in the window in front.
+# Usage: scripts/workspace.sh [--images]
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-out="$root/preview.png"
+images=""
+case "${1:-}" in "") ;; --images) images=1 ;; *) echo "usage: scripts/workspace.sh [--images]" >&2; exit 2 ;; esac
+out="$root/preview${images:+-images}.png"
 agent="$root/scripts/demo-agent.sh"
 home="$(mktemp -d /tmp/dnw.XXXX)"   # short: the window's socket path must fit SUN_LEN
 real_home="$HOME"
 fake="$(cd -P "$home" && pwd)/h"   # resolved, so Herdr shortens paths under it to ~
 export HERDR_APP_HOME="$home" HC_SESSION="dnw$$" HOME="$fake" PATH="$fake/bin:$PATH"
-remote="dnwr$$" app_pid=""
+remote="dnwr$$" app_pid="" board="dnw-paste-$$"
 cleanup() {
+  [ -x "${tool:-}" ] && "$tool" paste "$board" --text "" 2>/dev/null || true
   hc machine rm cloud-box >/dev/null 2>&1 || true
   HC_SESSION="$remote" hc server stop >/dev/null 2>&1 || true
   [ -n "$app_pid" ] && kill "$app_pid" 2>/dev/null || true
@@ -35,6 +42,16 @@ swiftc -O -o "$tool" "$root/scripts/window.swift" 2>"$home/swiftc.log" || { echo
 printf '{}\n' > "$home/settings.json"
 [ -d "$real_home/.config/herdr-app/icons" ] && cp -R "$real_home/.config/herdr-app/icons" "$home/"   # agent icons Herdr caches
 mkdir -p "$fake/bin" && ln -s /bin/bash "$fake/bin/claude"   # stand-ins run as `claude`: Herdr's Claude icon
+# The message field's pastes read this run's own named pasteboard, never the general clipboard: the
+# installed helper with --pasteboard added (previews, made with --thumbnail, pass through unchanged).
+cat > "$fake/bin/clipboard-shot" <<SH
+#!/bin/bash
+real="\${XDG_STATE_HOME:-\$HOME/.local/state}/dark-night-herdr/input/bin/clipboard"
+case " \$* " in *" --thumbnail "*) exec "\$real" "\$@" ;; esac
+exec "\$real" --pasteboard "$board" "\$@"
+SH
+chmod +x "$fake/bin/clipboard-shot"
+export HERDR_CLIPBOARD="$fake/bin/clipboard-shot"
 
 # Neutral repos: night-owl with worktrees (one detached), observatory for the Reviewer and weather-station
 # on the stand-in machine. Everything starts from the stand-in home: a program without a folder of its own
@@ -97,6 +114,28 @@ agents() {
 }
 for _ in $(seq 1 60); do agents && break; sleep 0.5; done
 agents || { echo "workspace-shot: not every stand-in agent reported its status in 30 s" >&2; exit 1; }
+if [ -n "$images" ]; then
+  # A message, then three images, each through the field's own paste. The field takes focus, and so a
+  # paste, only in the window in front: bring it forward once (System Events, so the terminal needs the
+  # Automation permission). Herdr can reload the mod, which drops the draft: the shot loop pastes again into
+  # the same window. The field grows to hold the thumbnails, so clean() redraws the terminal at its new
+  # size. Thumbnails sit at fixed points of this 1440x880 window.
+  osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $app_pid) to true" >/dev/null ||
+    { echo "workspace-shot: could not bring the window to the front (allow Automation for System Events)" >&2; exit 1; }
+  sleep 2
+fi
+thumbs() {  # every thumbnail in that frame shows its image (an empty placeholder has a handful of colours)
+  for x in 576 760 944; do [ "$("$tool" colours "$1" "$x" 1560 128 80)" -gt 40 ] || return 1; done
+}
+paste_all() {
+  herdr-app do dark-night-input.focus >/dev/null 2>&1 || return 0   # mid-reload: the next round pastes
+  sleep 0.5
+  "$tool" paste "$board" --text "Which of these shows the Orion Nebula best? Add it to tonight's plan."
+  herdr-app do dark-night-input.paste >/dev/null; sleep 1
+  "$tool" paste "$board" "$root/scripts/demo-images/nebula.png" "$root/scripts/demo-images/moonrise.png" "$root/scripts/demo-images/star-chart.png"
+  herdr-app do dark-night-input.paste >/dev/null; sleep 3
+}
+[ -n "$images" ] && paste_all
 # The window itself, so the image has its title bar: herdr-app shot draws only the app's own frame.
 wid="$("$tool" id "$app_pid")" || { echo "workspace-shot: no window for pid $app_pid" >&2; exit 1; }
 
@@ -113,6 +152,7 @@ clean() {
 for _ in $(seq 1 30); do
   # Herdr's frame once every agent row has its Claude icon (217,119,87), then the window's chrome.
   if clean && python3 "$root/scripts/settle.py" frame "$tool" "$home/frame.png" 217,119,87 2000 \
+    && { [ -z "$images" ] || thumbs "$home/frame.png" || { why="the message field lost its images"; paste_all; false; }; } \
     && screencapture -x -o -l"$wid" "$home/window.png" && clean; then
     "$tool" frame "$home/frame.png" "$home/window.png" "$out"; echo "wrote $out"; exit 0
   fi
