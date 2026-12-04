@@ -229,6 +229,14 @@ export default class InlineInput extends View {
     return {};
   }
 
+  // A press anywhere on the frame but the text, a thumbnail or its remove
+  // button focuses the field with the caret after the last character.
+  focusEnd() {
+    const end = this.field.value().length;
+    this.field.focus();
+    this.field.set_selected_range({ start: end, end });
+  }
+
   notice(target, message) {
     const state = this.sessions.get(target);
     if (state) state.message = message;
@@ -454,14 +462,19 @@ export default class InlineInput extends View {
       .w(Math.max(200, Math.min(720 * (look.zoom || 1), window.bounds().width - 32))).h(Math.min(240, items.length * rowHeight)).bg(colors.popover)
       .border_1().border_color(colors.border).track_scroll(this.menuScroll)
       .on_item_click((value, cx) => { cx.stop_propagation(); this.accept(this.items.findIndex(item => item.value === value)); });
-    const intrinsic = div().id("inline-field-size").w_full().flex_none().on_size_change(size => {
+    // A press on the text itself places the caret natively; only presses on the
+    // rest of the frame reach the root's focusEnd().
+    const intrinsic = div().id("inline-field-size").w_full().flex_none()
+      .on_click((_, cx) => cx.stop_propagation()).on_size_change(size => {
       this.intrinsicHeight = size.height;
       this.fitFooter();
     }).child(field);
     const popup = Popup.new("inline-skills", intrinsic).anchor("bottom_left")
       .when(this.items.length > 0, el => el.content(list));
+    const outline = inputOutline(colors, this.fieldFocused);
     let root = v_flex().id("inline-message").w_full().h_full().min_h(0).bg(frame.background).text_color(frame.foreground)
-      .border_1().border_color(inputOutline(colors, this.fieldFocused)).rounded(frame.radius).p(4).track_focus(this.handle)
+      [outline.width === 2 ? "border_2" : "border_1"]().border_color(outline.color).rounded(frame.radius).p(outline.padding).track_focus(this.handle)
+      .on_click(() => this.focusEnd())
       .key_context(fieldContext)
       .on_drop((event, cx) => { cx.stop_propagation(); if (event.paths?.length) this.import("attach", event.paths); });
     const bind = (el, key, fn) => el.on_action(action(key), (_, cx) => { cx.stop_propagation(); fn(); });

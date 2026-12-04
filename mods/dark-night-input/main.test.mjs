@@ -37,7 +37,7 @@ function fixture(command = null) {
     throw Error(action);
   };
   app.poll();
-  return { app, sends, commands, bindings, changeTarget(value) { expected = value; app.poll(); },
+  return { app, context, sends, commands, bindings, changeTarget(value) { expected = value; app.poll(); },
     type(v) { app.field.set_selected_range({ start: v.length, end: v.length }); app.field.set_value(v); }, value: () => text };
 }
 
@@ -359,15 +359,76 @@ test("Tab accepts the highlighted suggestion, arrows move it, and the keys fall 
   assert.deepEqual(Object.keys(f.app.keyActions()).sort(), ["down", "up"], "an empty draft recalls history");
 });
 
-test("message outline uses the remote-machine blue, full when focused and dimmer at rest, in dark and light themes", () => {
+test("message outline is the sidebar's exact remote blue in both states; focus only thickens it", () => {
   const dark = { remote: "#7ab8f5", accent: "#ffffff", border: "#333333", background: "#000000" };
   const light = { accent: "#274c99", border: "#cccccc", background: "#fafafa" };
-  assert.equal(inputOutline(dark, true), dark.remote);
-  assert.equal(inputOutline(light, true), light.accent, "a theme without remote uses its accent, as the machine labels do");
-  for (const colors of [dark, light]) {
+  for (const [colors, blue] of [[dark, dark.remote], [light, light.accent]]) {
     const rest = inputOutline(colors, false), focus = inputOutline(colors, true);
-    assert.notEqual(rest, focus);
-    assert.ok(contrastRatio(focus, colors.background) > contrastRatio(rest, colors.background), "focus is the stronger outline");
-    assert.ok(contrastRatio(rest, colors.background) > 1.3, "the resting outline stays visible");
+    assert.equal(rest.color, blue); assert.equal(focus.color, blue);
+    assert.ok(focus.width > rest.width);
+    assert.equal(focus.width + focus.padding, rest.width + rest.padding, "the content does not move on focus");
   }
+});
+
+// A stand-in for any gpui element: every builder returns the element, and
+// clicks, children and slots are recorded so a test can press them.
+function renderTree(app, colors) {
+  const nodes = [];
+  const make = (kind, extra) => {
+    const node = { kind, extra, calls: {}, kids: [] };
+    nodes.push(node);
+    const proxy = new Proxy(node, { get(target, key) {
+      if (key in target) return target[key];
+      return (...args) => {
+        target.calls[key] = args;
+        if (key === "child" || key === "content") target.kids.push(args[0]);
+        if (key === "children") target.kids.push(...args[0]);
+        if (key === "when" && args[0]) return args[1](proxy);
+        return proxy;
+      };
+    } });
+    return proxy;
+  };
+  Object.assign(app.renderContext, { frameStyle, theme: () => colors, settings: () => ({ font_size: 13, zoom: 1, terminal_line_height: 1.2 }),
+    props: () => ({ paneFrame: { radius: 10 } }), div: () => make("div"), image: p => make("image", p),
+    v_flex: () => make("column"), h_flex: () => make("row"), Textarea: { new: () => make("textarea") },
+    Popup: { new: (id, trigger) => { const n = make("popup"); n.kids.push(trigger); return n; } },
+    v_virtual_list: () => make("list"), Button: { new: key => make("button", key) }, HoverCard: { new: () => make("hover") },
+    window: { bounds: () => ({ width: 1200, height: 800 }) } });
+  app.render();
+  return nodes;
+}
+
+test("a press anywhere on the frame focuses the field at the end; text, thumbnails and remove keep their own", async () => {
+  const f = fixture();
+  f.app.renderContext = f.context;
+  f.type("hello world");
+  f.app.field.set_selected_range({ start: 2, end: 2 });
+  let focused = 0;
+  const focus = f.app.field.focus;
+  f.app.field.focus = () => { focused++; };
+  const path = "/fixture/a.png";
+  f.app.session("t1").draft.attachments.push({ path, name: "a.png" });
+  const colors = { remote: "#7ab8f5", accent: "#ffffff", border: "#333333", background: "#000000", foreground: "#c4c6cc", muted: "#888888", popover: "#111111", raised: "#222222" };
+  const nodes = renderTree(f.app, colors);
+  const root = nodes.find(n => n.calls.id?.[0] === "inline-message");
+  assert.equal(root.calls.border_color[0], colors.remote);
+  root.calls.on_click[0](null, { stop_propagation() {} });
+  assert.equal(focused, 1);
+  assert.deepEqual({ ...f.app.field.selected_range() }, { start: 11, end: 11 });
+  f.app.field.set_selected_range({ start: 2, end: 2 });
+  let stopped = 0;
+  const cx = { stop_propagation() { stopped++; } };
+  nodes.find(n => n.calls.id?.[0] === "inline-field-size").calls.on_click[0](null, cx);
+  for (const key of ["thumbnail-" + path, "remove-" + path]) {
+    f.app.openImage = () => {}; f.app.removeAttachment = () => {};
+    nodes.find(n => n.kind === "button" && n.extra === key).calls.on_click[0](null, cx);
+  }
+  assert.equal(stopped, 3, "presses on the text, a thumbnail or its remove button never reach the frame");
+  assert.deepEqual({ ...f.app.field.selected_range() }, { start: 2, end: 2 });
+  f.app.fieldFocused = true;
+  const focusedRoot = renderTree(f.app, colors).find(n => n.calls.id?.[0] === "inline-message");
+  assert.equal(focusedRoot.calls.border_color[0], colors.remote, "same blue when focused");
+  assert.ok("border_2" in focusedRoot.calls && !("border_1" in focusedRoot.calls));
+  f.app.field.focus = focus;
 });
