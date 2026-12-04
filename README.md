@@ -1,6 +1,14 @@
 # Dark Night
 
-A pure black look for [Herdr](https://herdr.dev) with soft pastel colours: the theme, plus a layout, sidebar mods and an inline message field. Notifications use Herdr’s stock renderer and sounds.
+<!-- features -->
+Herdr on pure black, built around one Orchestrator agent.  
+• Orchestrator first: talk to one agent that manages every other agent and space.  
+• Team section: the Orchestrator (crown) and Reviewer (eye) stay at the top.  
+• Agent counts: agents here, in the cloud, and waiting on you.  
+• Remote tags: a blue cloud and the machine name on anything remote.  
+• Message field: write to any agent, paste images, pick skills with Tab.  
+• Pure black theme: pastel colours, JetBrains Mono, no focus rings.
+<!-- /features -->
 
 ![Dark Night in Herdr: spaces, agents and a coding agent's pane](preview.png)
 
@@ -15,7 +23,7 @@ Install Dark Night for Herdr from this checkout. Follow AGENTS.md and verify the
 The agent runs `scripts/install.sh`, asks which of your spaces are the Orchestrator and the Reviewer, and
 checks the result. [AGENTS.md](AGENTS.md) has every step.
 
-## What you get
+## What's in the repo
 
 | Part | Files | What it does |
 |---|---|---|
@@ -53,6 +61,17 @@ in Settings.
 
 ![Dark Night terminal colours](assets/preview.png)
 
+## Using the message field
+
+Press **Cmd+Shift+J** to focus the field. Type `please /verify` and choose an installed skill.
+**Enter** accepts an open suggestion. A separate Enter submits the draft to its pinned terminal.
+**Shift+Enter** adds a line. **Ctrl+P** and **Ctrl+N** browse the recipient’s history.
+
+Paste an image or drop a readable local file. Its thumbnail appears alongside the draft.
+Hover for a larger preview, click to open the original, or use × to remove the attachment.
+The next draft remains editable during delivery. If delivery is unconfirmed, the affected drafts
+return for review. [Input implementation and verification](scripts/input/README.md).
+
 ## Palette
 
 Black background (`#000000`), soft foreground (`#d2d4d9`) and muted pastels: rose `#dc8c95`, sage `#a6bd91`,
@@ -66,6 +85,7 @@ The `colors` block also sets accents some Herdr mods read: `remote` (`#7ab8f5`) 
 ```sh
 scripts/capture.sh      # copy the live look from Herdr's folder back into this repo
 scripts/palette.py      # rewrite palette.md from the theme
+scripts/features.py     # copy the feature list above into RECIPE.md (the herdr.dev card)
 scripts/screenshot.sh   # retake assets/preview.png (terminal colours)
 scripts/workspace.sh    # retake preview.png: installs from this repo into a throwaway window
 ```
@@ -84,13 +104,3 @@ The installer removes only the old theme-owned silent sound paths; other alert p
 
 [MIT](LICENSE)
 
-## Using the input
-
-Press **Cmd+Shift+J** to focus the field. Type `please /verify` and choose an installed skill.
-**Enter** accepts an open suggestion. A separate Enter submits the draft to its pinned terminal.
-**Shift+Enter** adds a line. **Ctrl+P** and **Ctrl+N** browse the recipient’s history.
-
-Paste an image or drop a readable local file. Its thumbnail appears alongside the draft.
-Hover for a larger preview, click to open the original, or use × to remove the attachment.
-The next draft remains editable during delivery. If delivery is unconfirmed, the affected drafts
-return for review. [Input implementation and verification](scripts/input/README.md).

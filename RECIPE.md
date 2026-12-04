@@ -1,10 +1,12 @@
 # Dark Night
 
-Herdr's main window on pure black: spaces and agents in a dark sidebar on the left, the active tab's panes
-in rounded frames on the right, JetBrains Mono 13 throughout. Two spaces have a role. The space named
-`Orchestrator` gets a gold crown and the one named `Reviewer` a violet eye, and their agents sit in a
-**Team** section at the top of Agents whatever their status. Notifications and sounds use Herdr’s stock behavior for all agents. Anything on another machine carries a
-blue cloud and the machine's name.
+Herdr on pure black, built around one Orchestrator agent.  
+• Orchestrator first: talk to one agent that manages every other agent and space.  
+• Team section: the Orchestrator (crown) and Reviewer (eye) stay at the top.  
+• Agent counts: agents here, in the cloud, and waiting on you.  
+• Remote tags: a blue cloud and the machine name on anything remote.  
+• Message field: write to any agent, paste images, pick skills with Tab.  
+• Pure black theme: pastel colours, JetBrains Mono, no focus rings.
 
 ![Dark Night](preview.png)
 
