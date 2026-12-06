@@ -32,7 +32,7 @@ action = args[0]
 if action == 'get':
     name = os.environ.get('HC_FOREGROUND', 'example')
     print(json.dumps(dict(address=args[-1].split('/')[-1], state='live',
-                          status=dict(app=os.environ.get('HC_APP','example'), state=os.environ.get('HC_STATUS','idle')),
+                          status=json.loads(os.environ['HC_STATUS_RAW']) if 'HC_STATUS_RAW' in os.environ else dict(app=os.environ.get('HC_APP','example'), state=os.environ.get('HC_STATUS','idle')),
                           foreground=dict(name=name, argv=json.loads(os.environ.get('HC_ARGV',json.dumps([name])))))))
 elif action == 'put':
     print(json.dumps(dict(path='/remote/copied.png', bytes=Path(args[-1]).stat().st_size)))
@@ -320,7 +320,7 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
             self.assertFalse(self.call("release",data=dict(session="t1",delivery=delivery))["released"])
             self.assertFalse((self.home/".local/state/dark-night-herdr/input/t1"/("delivery-"+delivery)).exists())
 
-    def protocol(self, *, text="────\n❯\n────", timeout=1, malformed="normal", cancel_message="cancelled", race=False, wait_all=False):
+    def protocol(self, *, text="────\n❯\n────", timeout=1, malformed="normal", cancel_message="send cancelled before typing", race=False, wait_all=False):
         import importlib.util
         import inspect
         import time
@@ -401,11 +401,36 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
             with self.assertRaisesRegex(ValueError,"unconfirmed"): backend.prompt_body(bad)
         self.assertIsNone(backend.prompt_body(dict(complete=True,how="screen",text="────\n❯ original\n  ────\n  ❯\n────")))
 
-    def test_cancel_kind_is_contract_and_message_can_vary(self):
+    def test_definite_before_typing_cancellation_allows_recovery(self):
         (self.home / "delivery").mkdir(); (self.home / "delivery/force").touch()
-        self.protocol(cancel_message="cancelled")
+        self.protocol()
         self.assertEqual(sum(c[0]=="send" for c in self.calls()),2)
         self.assertTrue(any(c[0]=="read" for c in self.calls()))
+
+    def test_force_ambiguous_cancel_never_clears_or_replays(self):
+        (self.home/"delivery").mkdir();(self.home/"delivery/force").touch()
+        for message in ("cancelled","it may still have been typed; check with hc read before retrying"):
+            start=len(self.calls())
+            with self.subTest(message=message),self.assertRaisesRegex(ValueError,"unconfirmed"):
+                self.protocol(cancel_message=message)
+            calls=self.calls()[start:]
+            self.assertEqual(sum(c[0]=="send" for c in calls),1)
+            self.assertFalse(any(c[0] in {"keys","read"} for c in calls))
+
+    def test_timeout_ambiguous_cancel_does_not_claim_before_typing(self):
+        with self.assertRaisesRegex(ValueError,"unconfirmed") as error:
+            self.protocol(timeout=.2,cancel_message="it may still have been typed; check with hc read before retrying")
+        self.assertNotIn("Draft preserved",str(error.exception))
+        self.assertEqual(sum(c[0]=="send" for c in self.calls()),1)
+        self.assertFalse(any(c[0]=="keys" for c in self.calls()))
+
+    def test_truthy_non_object_target_status_is_clean_unconfirmed(self):
+        for status in (["idle"],"idle",True,1):
+            self.env["HC_STATUS_RAW"]=json.dumps(status)
+            with self.subTest(status=status):
+                result=self.call("send",data=dict(session="t1",target="t1",text="once"),fail=True)
+                self.assertIn("unconfirmed",result["error"])
+        self.assertFalse(any(c[0]=="send" for c in self.calls()))
 
     def test_malformed_protocol_values_are_clean_unconfirmed_errors(self):
         (self.home / "delivery").mkdir(); (self.home / "delivery/force").touch()

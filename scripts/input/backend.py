@@ -328,6 +328,8 @@ def check_target(hc, target):
     terminal = command_json([hc, "get", "--json", target], "Cannot inspect the selected terminal.")
     foreground = terminal.get("foreground") or {}
     status = terminal.get("status") or {}
+    if not isinstance(foreground, dict) or not isinstance(status, dict):
+        raise ValueError(UNCONFIRMED)
     # A shell can inherit the previous agent's status. Require the current foreground process too.
     shells = {"sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "pwsh", "powershell", "cmd"}
     name = Path(foreground.get("name", "")).stem.lower().lstrip("-")
@@ -527,14 +529,17 @@ def send_message(hc, target, payload, folder, *, timeout=90, cancel_timeout=2, f
                 data = error.get("data") if isinstance(error, dict) else None
                 if not isinstance(data, dict):
                     raise ValueError(UNCONFIRMED)
-                if cancelled and send_inflight and data.get("kind") == "cancelled":
+                if (cancelled and send_inflight and data.get("kind") == "cancelled"
+                        and error.get("message") == "send cancelled before typing"):
                     send_inflight = False
                     if timed_out:
                         raise ValueError("Delivery cancelled before typing. Draft preserved.")
                     if forced:
                         raise ValueError(UNCONFIRMED)
                     terminal = check_target(hc, target)
-                    status = terminal.get("status") or {}
+                    status = terminal.get("status")
+                    if not isinstance(status, dict):
+                        raise ValueError(UNCONFIRMED)
                     if status.get("app") != "claude-code" or status.get("state") not in {"idle", "done"}:
                         raise ValueError("Delivery unconfirmed. Clear the idle Claude terminal draft before resending.")
                     before = command_json([hc, "read", "--json", target], UNCONFIRMED)

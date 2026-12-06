@@ -64,7 +64,7 @@ The built-in HoverCard owns preview hover delays and keeps its popup inside the 
 
 The right-edge **Send** button submits the literal draft. Enter still accepts suggestions while its menu is open. While a submission is pending,
 that button becomes **Send now**. It signals that exact delivery to cancel its original `terminal.send`
-RPC. Only hc's documented `error.data.kind: "cancelled"` response permits clearing the terminal draft
+RPC. Only `error.data.kind: "cancelled"` together with the exact message `send cancelled before typing` permits clearing the terminal draft
 and sending the original payload again. If the original send already typed, its success
 wins and no keys or second send run. An uncertain connection failure is never retried automatically.
 A late release after confirmation does nothing. Enter continues to queue new submissions.
@@ -86,5 +86,6 @@ Unknown input layouts, other agent types and working agents require clearing the
 The bridge uses the documented [framed API](https://github.com/herdrdev/herdr-core/blob/master/schema/README.md)
 through `hc connect`, with a private per-delivery marker. Ordinary sends wait up to 90 seconds;
 the replacement send waits up to 8 seconds. Expiry requests cancellation and drains replies for
-2 more seconds before closing. A late success wins; confirmed cancellation preserves the draft.
+2 more seconds before closing. A late success wins; only definite before-typing cancellation preserves the draft as unsent.
+Relay cancellation that says it may still have been typed remains unconfirmed and never triggers replay.
 Send now reports phase feedback immediately and on repeated clicks, including the confirmation wait.
