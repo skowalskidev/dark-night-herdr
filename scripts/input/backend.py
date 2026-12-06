@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local data adapter for the Herdr composer. Only explicit submit invokes hc send."""
+"""Local data adapter for the Herdr composer. Only explicit submit starts terminal.send."""
 import argparse
 import fcntl
 import json

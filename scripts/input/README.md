@@ -16,7 +16,7 @@ never triggers an automatic retry. Canonical `mods/input-target.js` resolves the
 The GPUI adapter cannot write to a subprocess’s stdin directly. It creates a private per-view request
 folder, writes one request file and launches the shared Node adapter with its path. That adapter
 validates the owned private folder, regular file and bounded size, sets 0600 and removes the request
-before dispatch. Requests pass draft text through private files and stdin. Herdr’s `hc send` CLI receives its final payload as an argument. Runtime helper copies are generated
+before dispatch. Requests pass draft text through private files and stdin, including the final framed `hc connect` request. Runtime helper copies are generated
 from canonical sources because Herdr rejects imports that resolve outside the mod folder.
 
 Herdr’s popup and scroll handle keep suggestions outside document flow. The popup anchors to the field because a public caret rectangle is absent.
