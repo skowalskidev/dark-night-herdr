@@ -62,10 +62,10 @@ The docked field uses the terminal pane's radius and border/focus token names, c
 from its source layout. Canonical `mods/styles.js` resolves the live theme tokens for the border.
 The built-in HoverCard owns preview hover delays and keeps its popup inside the window. The original terminal remains visible above the message field.
 
-The right-edge **Send** button uses the same submission path as Enter. While a submission is pending,
+The right-edge **Send** button submits the literal draft. Enter still accepts suggestions while its menu is open. While a submission is pending,
 that button becomes **Send now**. It signals that exact delivery to cancel its original `terminal.send`
-RPC. Only hc's definitive `send cancelled before typing` response permits clearing the terminal draft
-with Ctrl+U and sending the original payload again. If the original send already typed, its success
+RPC. Only hc's documented `error.data.kind: "cancelled"` response permits clearing the terminal draft
+and sending the original payload again. If the original send already typed, its success
 wins and no keys or second send run. An uncertain connection failure is never retried automatically.
 A late release after confirmation does nothing. Enter continues to queue new submissions.
 
@@ -74,7 +74,17 @@ The gate counts human key input rather than reading the visible prompt. Typing t
 can leave an empty prompt with a nonzero draft count. Ctrl+U is an explicit EndDraft key in
 [hc's input implementation](https://github.com/herdrdev/herdr-core/blob/master/crates/herdr-core/src/input.rs).
 The composer cannot inspect that private counter, so pending status uses “waiting on terminal”.
-The cursor block and update banner are not evidence of a real draft. Send now intentionally clears
-any actual terminal draft only after cancellation is confirmed. It preserves the live-agent and
-blocked-program checks. The bridge uses the documented [framed API](https://github.com/herdrdev/herdr-core/blob/master/schema/README.md)
-through `hc connect`, with a private per-delivery marker and a 90-second unconfirmed-delivery timeout.
+The cursor block and update banner are not evidence of a real draft. After cancellation, Send now
+clears an idle Claude Code draft by moving to the last input row and repeating its documented
+[line deletion keys](https://code.claude.com/docs/en/interactive-mode#text-editing), including the last line's suffix.
+The sequence uses no interrupt key.
+An already empty input uses Ctrl+U to release hc's gate. The adapter then reads the complete current
+prompt and refuses to paste if any draft remains. A faint placeholder is distinguished from actual
+input using the current prompt's styled observer paint, rather than accepting particular words.
+Unknown input layouts, other agent types and working agents require clearing the terminal manually.
+
+The bridge uses the documented [framed API](https://github.com/herdrdev/herdr-core/blob/master/schema/README.md)
+through `hc connect`, with a private per-delivery marker. Ordinary sends wait up to 90 seconds;
+the replacement send waits up to 8 seconds. Expiry requests cancellation and drains replies for
+2 more seconds before closing. A late success wins; confirmed cancellation preserves the draft.
+Send now reports phase feedback immediately and on repeated clicks, including the confirmation wait.

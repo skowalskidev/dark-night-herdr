@@ -21,7 +21,7 @@ class ComposerTest(unittest.TestCase):
         self.hc = self.home / "fake-hc"
         self.log = self.home / "calls"
         self.hc.write_text("""#!/usr/bin/env python3
-import json, os, sys, struct
+import json, os, sys, struct, time
 from pathlib import Path
 args = sys.argv[1:]
 def log(value):
@@ -40,6 +40,10 @@ elif action == 'send':
     print('{"turn":1}')
 elif action == 'keys':
     print('{"turn":1}')
+elif action == 'read':
+    print(json.dumps(dict(complete=True,how='screen',text=os.environ.get('HC_READ_TEXT','────\\n❯\\n────'))))
+elif action == 'attach':
+    sys.stdout.write(os.environ.get('HC_PAINT',''))
 elif action == 'connect':
     def read(n):
         data = b''
@@ -60,14 +64,18 @@ elif action == 'connect':
         message=json.loads(read(size))
         method=message['method']; params=message.get('params',{})
         if method == '$/cancelRequest':
+            log(['cancel',str(params['id'])])
+            time.sleep(float(os.environ.get('HC_CANCEL_DELAY','0')))
             if os.environ.get('HC_RACE'):
                 reply(dict(id=pending,result=dict(turn=1)))
             else:
-                reply(dict(id=pending,error=dict(message='send cancelled before typing',data=dict(kind='cancelled'))))
+                reply(dict(id=pending,error=dict(message=os.environ.get('HC_CANCEL_MESSAGE','send cancelled before typing'),data=dict(kind='cancelled'))))
             continue
         if method == 'terminal.send':
             log(['send','--json','--',params['terminal'],params['text']])
-            if os.environ.get('HC_WAIT') and pending is None:
+            if os.environ.get('HC_MALFORMED'):
+                reply(json.loads(os.environ['HC_MALFORMED'])); continue
+            if os.environ.get('HC_WAIT') and (pending is None or os.environ.get('HC_WAIT_ALL')):
                 pending=message['id']; continue
         elif method == 'terminal.keys':
             log(['keys','--json','--',params['terminal'],*params['keys']])
@@ -289,7 +297,8 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
         import time
         for race in (False, True):
             delivery = "fixture-race" if race else "fixture-cancel"
-            env = dict(self.env, HC_WAIT="1", **({"HC_RACE":"1"} if race else {}))
+            env = dict(self.env, HC_WAIT="1", HC_APP="claude-code", HC_FOREGROUND="claude",
+                       **({"HC_RACE":"1"} if race else {}))
             proc = subprocess.Popen([sys.executable,str(ADAPTER),"send","--home",str(self.home),"--input-json"],
                                     env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             proc.stdin.write(json.dumps(dict(session="t1",target="t1",text="once",delivery=delivery)))
@@ -310,6 +319,99 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
             self.assertEqual(sum(c[0]=="keys" for c in calls),0 if race else 1)
             self.assertFalse(self.call("release",data=dict(session="t1",delivery=delivery))["released"])
             self.assertFalse((self.home/".local/state/dark-night-herdr/input/t1"/("delivery-"+delivery)).exists())
+
+    def protocol(self, *, text="────\n❯\n────", timeout=1, malformed="normal", cancel_message="cancelled", race=False, wait_all=False):
+        import importlib.util
+        import inspect
+        import time
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("review_backend", ADAPTER)
+        backend = importlib.util.module_from_spec(spec); spec.loader.exec_module(backend)
+        folder = self.home / "delivery"; folder.mkdir(exist_ok=True)
+        env = dict(self.env, HC_WAIT="1", HC_APP="claude-code", HC_FOREGROUND="claude",
+                   HC_READ_TEXT=text, HC_CANCEL_MESSAGE=cancel_message)
+        if race: env["HC_RACE"]="1"
+        if wait_all: env["HC_WAIT_ALL"]="1"
+        env["HC_CANCEL_DELAY"]=".05"
+        if malformed != "normal": env["HC_MALFORMED"] = json.dumps(malformed)
+        with patch.dict(os.environ, env, clear=True):
+            if "timeout" in inspect.signature(backend.send_message).parameters:
+                return backend.send_message(str(self.hc), "t1", "once", folder,
+                                            timeout=timeout, cancel_timeout=.5, force_timeout=.2)
+            # Reproduce the old literal 90 s deadline without making the red run wait.
+            if timeout < 1:
+                clock=time.monotonic; start=clock()
+                with patch.object(backend.time,"monotonic",side_effect=lambda:(clock()-start)*1000):
+                    return backend.send_message(str(self.hc), "t1", "once", folder)
+            return backend.send_message(str(self.hc), "t1", "once", folder)
+
+    def test_force_clears_whole_input_and_refuses_remaining_multiline_text(self):
+        (self.home / "delivery").mkdir(); (self.home / "delivery/force").touch()
+        with self.assertRaisesRegex(ValueError,"unconfirmed"):
+            self.protocol(text="────\n❯ first line\n  remaining suffix\n────", cancel_message="send cancelled before typing")
+        calls=self.calls()
+        self.assertEqual(sum(c[0]=="send" for c in calls),1)
+        keys=next(c[4:] for c in calls if c[0]=="keys")
+        self.assertEqual(keys,["ctrl+e","down","down","ctrl+e"]+["ctrl+u"]*6)
+        self.assertNotIn("ctrl+c",keys)
+        self.assertTrue(any(c[0]=="read" for c in calls))
+
+    def test_timeout_requests_cancel_and_waits_for_acknowledgement(self):
+        with self.assertRaisesRegex(ValueError,"cancelled before typing"):
+            self.protocol(timeout=.2)
+        self.assertTrue(any(c[0]=="cancel" for c in self.calls()))
+        self.assertEqual(sum(c[0]=="send" for c in self.calls()),1)
+
+    def test_success_at_deadline_wins_without_clearing_or_replaying(self):
+        self.protocol(timeout=.2,race=True)
+        self.assertTrue(any(c[0]=="cancel" for c in self.calls()))
+        self.assertEqual(sum(c[0]=="send" for c in self.calls()),1)
+        self.assertFalse(any(c[0]=="keys" for c in self.calls()))
+
+    def test_replacement_draft_hold_is_bounded_and_cancelled(self):
+        (self.home / "delivery").mkdir(); (self.home / "delivery/force").touch()
+        with self.assertRaisesRegex(ValueError,"cancelled before typing"):
+            self.protocol(wait_all=True)
+        self.assertEqual([c for c in self.calls() if c[0]=="cancel"],[["cancel","1"],["cancel","3"]])
+        self.assertEqual(sum(c[0]=="send" for c in self.calls()),2)
+
+    def test_repeated_release_reports_current_phase(self):
+        self.call("history","--session","t1")
+        folder=self.home/".local/state/dark-night-herdr/input/t1/delivery-fixture-delivery"
+        folder.mkdir(mode=0o700)
+        first=self.call("release",data=dict(session="t1",delivery="fixture-delivery"))
+        self.assertTrue(first["released"]); self.assertIn("Waiting",first["message"])
+        (folder/"phase").write_text("Send now is waiting for terminal confirmation (up to 8 seconds).")
+        second=self.call("release",data=dict(session="t1",delivery="fixture-delivery"))
+        self.assertIn("8 seconds",second["message"])
+        self.assertFalse(self.calls())
+
+    def test_empty_prompt_requires_a_complete_single_input_or_styled_ghost(self):
+        import importlib.util
+        from unittest.mock import patch
+        spec=importlib.util.spec_from_file_location("prompt_backend",ADAPTER)
+        backend=importlib.util.module_from_spec(spec);spec.loader.exec_module(backend)
+        ghost='Try "a task"'
+        esc=chr(27)
+        for paint,expected in [("❯ "+ghost,False),("❯ "+esc+"[0m"+esc+"[2m"+ghost+esc+"[0m",True)]:
+            paint="────\n"+paint+"\n────"
+            with self.subTest(expected=expected),patch.dict(os.environ,dict(self.env,HC_READ_TEXT="────\n❯ "+ghost+"\n────",HC_PAINT=paint)):
+                self.assertEqual(backend.empty_prompt(str(self.hc),"t1"),expected)
+        for bad in [None,[],dict(complete=False,how="screen",text="────\n❯\n────")]:
+            with self.assertRaisesRegex(ValueError,"unconfirmed"): backend.prompt_body(bad)
+        self.assertIsNone(backend.prompt_body(dict(complete=True,how="screen",text="────\n❯ original\n  ────\n  ❯\n────")))
+
+    def test_cancel_kind_is_contract_and_message_can_vary(self):
+        (self.home / "delivery").mkdir(); (self.home / "delivery/force").touch()
+        self.protocol(cancel_message="cancelled")
+        self.assertEqual(sum(c[0]=="send" for c in self.calls()),2)
+        self.assertTrue(any(c[0]=="read" for c in self.calls()))
+
+    def test_malformed_protocol_values_are_clean_unconfirmed_errors(self):
+        (self.home / "delivery").mkdir(); (self.home / "delivery/force").touch()
+        for value in (None, [], {"id":1,"error":{"data":None}}, {"id":1,"error":[]}, {"id":1,"result":None}):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError,"unconfirmed"):
+                self.protocol(malformed=value)
 
     def test_thumbnail_keeps_original_and_rejects_external_files(self):
         app_home = self.home / "profile"

@@ -122,13 +122,17 @@ export default class InlineInput extends View {
       send: snapshot => this.request("send", target, snapshot),
       release: async snapshot => {
         const result = await this.request("release", target, { session: target, delivery: snapshot.delivery });
-        if (!result.released && entry.delivery.pending)
+        if (result.released && result.message) {
+          entry.deliveryMessage = result.message;
+          this.notice(target, result.message);
+        } else if (!result.released && entry.delivery.pending)
           this.notice(target, "Delivery is preparing. Try Send now again if it stays pending.");
         return result;
       },
       onChange: () => this.cx.notify(),
       onDelivered: (snapshot, result) => {
         entry.history.push(snapshot);
+        if (entry.message === entry.deliveryMessage) entry.message = "";
         if (result.warning) this.notice(target, result.warning);
       },
       onFailure: ({ error, entries }) => {
@@ -273,8 +277,8 @@ export default class InlineInput extends View {
     this.submit();
   }
 
-  submit() {
-    if (this.items.length) { this.accept(); return; }
+  submit({ acceptSuggestion = true } = {}) {
+    if (acceptSuggestion && this.items.length) { this.accept(); return; }
     const target = this.target;
     if (!target || target !== this.current()) { this.poll(); return; }
     const state = this.session(target);
@@ -294,7 +298,7 @@ export default class InlineInput extends View {
     const target = this.target;
     if (!target || target !== this.current()) { this.poll(); return; }
     const state = this.session(target);
-    if (!state.delivery.pending) { this.submit(); return; }
+    if (!state.delivery.pending) { this.submit({ acceptSuggestion: false }); return; }
     this.cx.spawn(async () => {
       try { await state.delivery.force(); }
       catch (error) { this.notice(target, error.message); }

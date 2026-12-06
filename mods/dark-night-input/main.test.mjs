@@ -471,3 +471,29 @@ test("an early Send now click reports preparation instead of silently doing noth
   assert.equal(f.app.session("t1").delivery.pending,1);
   assert.equal(f.sends.length,1);
 });
+
+test("Send button sends the literal draft while Enter still accepts suggestions", async () => {
+  const f=fixture(); await f.app.index.start();
+  f.type("please /verify"); assert.ok(f.app.items.length);
+  f.app.sendButton(); await wait();
+  assert.equal(f.sends.length,1);
+  assert.equal(f.sends[0].text,"please /verify");
+  const enter=fixture(); await enter.app.index.start();
+  enter.type("please /verify"); enter.app.submit(); await wait();
+  assert.equal(enter.sends.length,0);
+  assert.equal(enter.value(),"please /tools:verify ");
+});
+
+test("repeated Send now clicks show phase feedback and delivery clears its own notice", async () => {
+  const f=fixture(), request=f.app.request;let attempts=0;
+  f.app.request=(action,target,payload)=>action==="release"?Promise.resolve({released:true,message:++attempts===1?"Send now requested.":"Waiting for terminal confirmation (up to 8 seconds)."}):request(action,target,payload);
+  f.type("first");f.app.sendButton();await wait();
+  f.type("new draft");
+  f.app.sendButton();await wait();await wait();
+  assert.equal(f.app.session("t1").message,"Send now requested.");
+  f.app.sendButton();await wait();await wait();
+  assert.match(f.app.session("t1").message,/8 seconds/);
+  assert.equal(f.sends.length,1);assert.equal(f.value(),"new draft");
+  f.sends[0].res({sent:true});await wait();
+  assert.equal(f.app.session("t1").message,"");assert.equal(f.value(),"new draft");
+});
