@@ -61,3 +61,20 @@ and [Herdr’s delivery guards](https://github.com/herdrdev/herdr-core/blob/mast
 The docked field uses the terminal pane's radius and border/focus token names, carried by the installer
 from its source layout. Canonical `mods/styles.js` resolves the live theme tokens for the border.
 The built-in HoverCard owns preview hover delays and keeps its popup inside the window. The original terminal remains visible above the message field.
+
+The right-edge **Send** button uses the same submission path as Enter. While a submission is pending,
+that button becomes **Send now**. It signals that exact delivery to cancel its original `terminal.send`
+RPC. Only hc's definitive `send cancelled before typing` response permits clearing the terminal draft
+with Ctrl+U and sending the original payload again. If the original send already typed, its success
+wins and no keys or second send run. An uncertain connection failure is never retried automatically.
+A late release after confirmation does nothing. Enter continues to queue new submissions.
+
+In hc 0.1.23, `send --force` bypasses blocked status but still waits on the draft gate.
+The gate counts human key input rather than reading the visible prompt. Typing then using Ctrl+W
+can leave an empty prompt with a nonzero draft count. Ctrl+U is an explicit EndDraft key in
+[hc's input implementation](https://github.com/herdrdev/herdr-core/blob/master/crates/herdr-core/src/input.rs).
+The composer cannot inspect that private counter, so pending status uses “waiting on terminal”.
+The cursor block and update banner are not evidence of a real draft. Send now intentionally clears
+any actual terminal draft only after cancellation is confirmed. It preserves the live-agent and
+blocked-program checks. The bridge uses the documented [framed API](https://github.com/herdrdev/herdr-core/blob/master/schema/README.md)
+through `hc connect`, with a private per-delivery marker and a 90-second unconfirmed-delivery timeout.

@@ -432,3 +432,42 @@ test("a press anywhere on the frame focuses the field at the end; text, thumbnai
     assert.deepEqual(focusedRoot.calls[call], root.calls[call], call + " is identical focused and at rest");
   f.app.field.focus = focus;
 });
+
+test("Send button submits idle draft and releases pending entry without sending newer typing", async () => {
+  const f = fixture();
+  const request = f.app.request, releases = [];
+  f.app.request = (action, target, payload) => action === "release" ? (releases.push(target), Promise.resolve({released:true})) : request(action,target,payload);
+  f.type("first"); f.app.sendButton(); await wait();
+  f.type("newer draft"); f.app.sendButton(); await wait(); await wait();
+  assert.deepEqual(releases, ["t1"]);
+  assert.equal(f.sends.length, 1);
+  assert.equal(f.value(), "newer draft");
+  assert.equal(f.app.session("t1").delivery.pending, 1);
+  f.sends[0].res({sent:true}); await wait();
+  assert.equal(f.app.session("t1").delivery.pending, 0);
+  assert.equal(f.value(), "newer draft");
+});
+
+test("the single themed right-edge button switches from Send to Send now", async () => {
+  const f = fixture(); f.app.renderContext=f.context;
+  const colors={remote:"#7ab8f5",raised:"#1a1b1e",hover:"#222",border:"#333",background:"#000",foreground:"#c4c6cc",muted:"#888",popover:"#141518"};
+  f.type("draft");
+  let buttons=renderTree(f.app,colors).filter(n=>n.extra==="inline-send");
+  assert.equal(buttons.length,1); assert.deepEqual(buttons[0].kids,["Send"]);
+  assert.equal(buttons[0].calls.text_color[0],colors.remote);
+  buttons[0].calls.on_click[0](null,{stop_propagation(){}}); await wait();
+  const nodes=renderTree(f.app,colors);
+  buttons=nodes.filter(n=>n.extra==="inline-send");
+  assert.equal(buttons.length,1); assert.deepEqual(buttons[0].kids,["Send now"]);
+  assert.ok(nodes.some(n=>n.kids.includes("1 pending · waiting on terminal")));
+});
+
+test("an early Send now click reports preparation instead of silently doing nothing", async () => {
+  const f=fixture(), request=f.app.request;
+  f.app.request=(action,target,payload)=>action==="release"?Promise.resolve({released:false}):request(action,target,payload);
+  f.type("first"); f.app.sendButton(); await wait();
+  f.app.sendButton(); await wait(); await wait();
+  assert.match(f.app.session("t1").message,/preparing/);
+  assert.equal(f.app.session("t1").delivery.pending,1);
+  assert.equal(f.sends.length,1);
+});

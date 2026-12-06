@@ -21,21 +21,59 @@ class ComposerTest(unittest.TestCase):
         self.hc = self.home / "fake-hc"
         self.log = self.home / "calls"
         self.hc.write_text("""#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, struct
 from pathlib import Path
 args = sys.argv[1:]
-with open(os.environ['HC_LOG'], 'a') as f:
-    print(json.dumps(args), file=f)
+def log(value):
+    with open(os.environ['HC_LOG'], 'a') as f:
+        print(json.dumps(value), file=f)
+if args[0] != 'connect': log(args)
 action = args[0]
 if action == 'get':
     name = os.environ.get('HC_FOREGROUND', 'example')
     print(json.dumps(dict(address=args[-1].split('/')[-1], state='live',
-                          status=dict(app=os.environ.get('HC_APP','example'), state='idle'),
+                          status=dict(app=os.environ.get('HC_APP','example'), state=os.environ.get('HC_STATUS','idle')),
                           foreground=dict(name=name, argv=json.loads(os.environ.get('HC_ARGV',json.dumps([name])))))))
 elif action == 'put':
     print(json.dumps(dict(path='/remote/copied.png', bytes=Path(args[-1]).stat().st_size)))
 elif action == 'send':
     print('{"turn":1}')
+elif action == 'keys':
+    print('{"turn":1}')
+elif action == 'connect':
+    def read(n):
+        data = b''
+        while len(data) < n:
+            chunk = sys.stdin.buffer.read(n-len(data))
+            if not chunk: sys.exit(0)
+            data += chunk
+        return data
+    def reply(value):
+        data = json.dumps(value).encode()
+        sys.stdout.buffer.write(struct.pack('<IBI',0,0,len(data))+data)
+        sys.stdout.buffer.flush()
+    sys.stdin.buffer.readline()
+    print('{"jsonrpc":"2.0","id":0,"result":{}}', flush=True)
+    pending = None
+    while True:
+        channel,kind,size = struct.unpack('<IBI',read(9))
+        message=json.loads(read(size))
+        method=message['method']; params=message.get('params',{})
+        if method == '$/cancelRequest':
+            if os.environ.get('HC_RACE'):
+                reply(dict(id=pending,result=dict(turn=1)))
+            else:
+                reply(dict(id=pending,error=dict(message='send cancelled before typing',data=dict(kind='cancelled'))))
+            continue
+        if method == 'terminal.send':
+            log(['send','--json','--',params['terminal'],params['text']])
+            if os.environ.get('HC_WAIT') and pending is None:
+                pending=message['id']; continue
+        elif method == 'terminal.keys':
+            log(['keys','--json','--',params['terminal'],*params['keys']])
+        if os.environ.get('HC_FAIL') == 'send':
+            reply(dict(id=message['id'],error=dict(message='failed',data=dict(kind='blocked'))))
+        else: reply(dict(id=message['id'],result=dict(turn=1)))
 sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
 """)
         self.hc.chmod(0o700)
@@ -240,6 +278,38 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
         self.call("send", data=dict(target="t1", session="t1", text=text))
         self.assertEqual(self.calls()[-1][-1], normalized)
         self.assertEqual(self.call("history","--session","t1")["history"][0]["text"], normalized)
+
+    def test_release_only_signals_its_live_delivery(self):
+        data = dict(session="t1", delivery="fixture-delivery")
+        self.assertFalse(self.call("release", data=data)["released"])
+        self.assertFalse(self.calls())
+        self.assertEqual(self.call("history", "--session", "t1")["history"], [])
+
+    def test_cancel_before_typing_and_ack_race_never_replay_a_confirmed_send(self):
+        import time
+        for race in (False, True):
+            delivery = "fixture-race" if race else "fixture-cancel"
+            env = dict(self.env, HC_WAIT="1", **({"HC_RACE":"1"} if race else {}))
+            proc = subprocess.Popen([sys.executable,str(ADAPTER),"send","--home",str(self.home),"--input-json"],
+                                    env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            proc.stdin.write(json.dumps(dict(session="t1",target="t1",text="once",delivery=delivery)))
+            proc.stdin.close()
+            start = len(self.calls())
+            deadline = time.monotonic() + 5
+            while not any(c[0] == "send" for c in self.calls()[start:]):
+                if time.monotonic() > deadline:
+                    proc.kill(); self.fail("send never started")
+                time.sleep(.01)
+            self.assertTrue(self.call("release",data=dict(session="t1",delivery=delivery))["released"])
+            proc.wait(timeout=5)
+            output, errors = proc.stdout.read(), proc.stderr.read()
+            proc.stdout.close(); proc.stderr.close()
+            self.assertEqual(proc.returncode,0,(output,errors))
+            calls=self.calls()[start:]
+            self.assertEqual(sum(c[0]=="send" for c in calls),1 if race else 2)
+            self.assertEqual(sum(c[0]=="keys" for c in calls),0 if race else 1)
+            self.assertFalse(self.call("release",data=dict(session="t1",delivery=delivery))["released"])
+            self.assertFalse((self.home/".local/state/dark-night-herdr/input/t1"/("delivery-"+delivery)).exists())
 
     def test_thumbnail_keeps_original_and_rejects_external_files(self):
         app_home = self.home / "profile"

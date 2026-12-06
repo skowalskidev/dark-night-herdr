@@ -60,7 +60,7 @@ async function dispatchRequest(backend, { action, session, payload }) {
     throw Error('Select an explicit terminal address.')
   }
   const call = backendCall(backend, session)
-  if (action === 'send' || action === 'attach' || action === 'preview') {
+  if (action === 'send' || action === 'attach' || action === 'preview' || action === 'release') {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
         (payload.session !== undefined && payload.session !== session) ||
         (action === 'send' && payload.target !== session)) throw Error('The selected terminal changed.')
