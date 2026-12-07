@@ -6,8 +6,9 @@ export function recoveryDraft(entries, current = { text: '', attachments: [] }) 
   return { text: drafts.map(draft => draft.text).filter(Boolean).join('\n'), attachments: [...byPath.values()] };
 }
 
-export function createDelivery({ send, onChange = () => {}, onDelivered = () => {}, onFailure = () => {} }) {
+export function createDelivery({ send, release, onChange = () => {}, onDelivered = () => {}, onFailure = () => {} }) {
   let active = null;
+  let releasing = null;
   const queue = [];
   const change = () => onChange({ pending: queue.length + Number(Boolean(active)), active });
   function failed(error) {
@@ -29,6 +30,20 @@ export function createDelivery({ send, onChange = () => {}, onDelivered = () => 
   }
   return {
     get pending() { return queue.length + Number(Boolean(active)); },
+    get forcing() { return Boolean(releasing); },
+    // Release hc's draft gate on the original send. Never replay its payload:
+    // an acknowledgement can race this action after bytes have already arrived.
+    force() {
+      if (!active || !release) return Promise.resolve();
+      if (releasing) return releasing;
+      const entry = active;
+      releasing = Promise.resolve().then(() => active === entry ? release(entry) : undefined).finally(() => {
+        releasing = null;
+        change();
+      });
+      change();
+      return releasing;
+    },
     submit(entry) {
       const snapshot = JSON.parse(JSON.stringify(entry));
       Object.freeze(snapshot.attachments ?? []);

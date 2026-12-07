@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Local data adapter for the Herdr composer. Only explicit submit invokes hc send."""
+"""Local data adapter for the Herdr composer. Only explicit submit starts terminal.send."""
 import argparse
 import fcntl
 import json
 import os
 import re
+import selectors
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
+import uuid
 from pathlib import Path
 
 ADDRESS = re.compile(r"(?:[A-Za-z0-9][\w.-]*/)?t[0-9a-z]+", re.ASCII)
@@ -324,6 +328,8 @@ def check_target(hc, target):
     terminal = command_json([hc, "get", "--json", target], "Cannot inspect the selected terminal.")
     foreground = terminal.get("foreground") or {}
     status = terminal.get("status") or {}
+    if not isinstance(foreground, dict) or not isinstance(status, dict):
+        raise ValueError(UNCONFIRMED)
     # A shell can inherit the previous agent's status. Require the current foreground process too.
     shells = {"sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "pwsh", "powershell", "cmd"}
     name = Path(foreground.get("name", "")).stem.lower().lstrip("-")
@@ -344,6 +350,7 @@ def check_target(hc, target):
     if not app or not any(re.search(r"(?:^|[-_.])" + re.escape(app) + r"(?:$|[-_.])", word)
                           for word in [name, *words]):
         raise ValueError("The foreground program does not match the reporting agent.")
+    return terminal
 
 
 def load_history(base):
@@ -355,7 +362,241 @@ def load_history(base):
     return json.loads(file.read_text())
 
 
-def submit(base, target, session, draft, items):
+def delivery_folder(base, delivery):
+    if not isinstance(delivery, str) or not re.fullmatch(r"[a-z0-9-]{10,80}", delivery):
+        raise ValueError("Invalid delivery identifier.")
+    return base / ("delivery-" + delivery)
+
+
+UNCONFIRMED = "Delivery unconfirmed. Check the terminal before resending."
+
+
+def prompt_rows(screen):
+    if (not isinstance(screen, dict) or screen.get("complete") is not True
+            or screen.get("how") != "screen" or not isinstance(screen.get("text"), str)):
+        raise ValueError(UNCONFIRMED)
+    rows = screen["text"].splitlines()
+    rules = [i for i, row in enumerate(rows) if re.fullmatch(r"─{4,}", row)]
+    if len(rules) < 2:
+        return None
+    body = rows[rules[-2] + 1:rules[-1]]
+    if not body or not body[0].startswith("❯"):
+        return None
+    return body
+
+
+def prompt_body(screen):
+    body = prompt_rows(screen)
+    if body is None or len(body) != 1:
+        return None
+    return body[0][1:].strip()
+
+
+def empty_prompt(hc, target, screen=None):
+    """Read the input, including its styled paint when a ghost hint is present."""
+    if screen is None:
+        screen = command_json([hc, "read", "--json", target], UNCONFIRMED)
+    body = prompt_body(screen)
+    if body is None:
+        return False
+    if not body:
+        return True
+    # hc read strips styles. An initial Claude hint is faint text, whereas an
+    # actual draft containing the same words is not. Never whitelist its words.
+    viewer = subprocess.Popen([hc, "attach", "--observe", target], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+    selector = selectors.DefaultSelector()
+    selector.register(viewer.stdout, selectors.EVENT_READ)
+    paint, until = bytearray(), time.monotonic() + .5
+    try:
+        while time.monotonic() < until and len(paint) < 256 * 1024:
+            if selector.select(.05):
+                chunk = os.read(viewer.stdout.fileno(), 65536)
+                if not chunk:
+                    break
+                paint.extend(chunk)
+                raw_rows = paint.decode("utf-8", errors="replace").splitlines()
+                ansi = r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"
+                rules = [i for i, row in enumerate(raw_rows)
+                         if re.fullmatch(r"─{4,}", re.sub(ansi, "", row))]
+                input_rows = raw_rows[rules[-2] + 1:rules[-1]] if len(rules) >= 2 else []
+                hints = re.findall(r"❯[ \u00a0]((?:\x1b\[[0-9;]*m)+)([^\x1b\r\n]+)",
+                                   input_rows[0]) if len(input_rows) == 1 else []
+                if any("\x1b[2m" in style and text.strip() == body for style, text in hints):
+                    # Check the live text again after reading the observer paint.
+                    return prompt_body(command_json([hc, "read", "--json", target], UNCONFIRMED)) == body
+        return False
+    finally:
+        selector.close()
+        viewer.terminate()
+        try:
+            viewer.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            viewer.kill(); viewer.wait()
+        viewer.stdout.close()
+
+
+def send_message(hc, target, payload, folder, *, timeout=90, cancel_timeout=2, force_timeout=8):
+    """Only a confirmed pre-typing cancellation permits a verified-empty replay."""
+    force = folder / "force"
+    child = subprocess.Popen([hc, "connect"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, bufsize=0)
+    selector = selectors.DefaultSelector()
+    selector.register(child.stdout, selectors.EVENT_READ)
+    deadline, buffer = time.monotonic() + timeout, bytearray()
+    identifier, cancelled, forced, timed_out, send_inflight = None, False, False, False, False
+
+    def phase(message):
+        (folder / "phase").write_text(message)
+
+    def frame(message):
+        data = json.dumps(message).encode()
+        packet = memoryview(struct.pack("<IBI", 0, 0, len(data)) + data)
+        while packet:
+            written = child.stdin.write(packet)
+            if not written:
+                raise ValueError(UNCONFIRMED)
+            packet = packet[written:]
+        child.stdin.flush()
+
+    def request(number, method, params):
+        frame(dict(jsonrpc="2.0", id=number, method=method, params=params))
+
+    def expire():
+        nonlocal timed_out, cancelled, deadline
+        if time.monotonic() < deadline:
+            return
+        if send_inflight and not timed_out:
+            frame(dict(jsonrpc="2.0", method="$/cancelRequest", params={"id": identifier}))
+            cancelled, timed_out = True, True
+            deadline = time.monotonic() + cancel_timeout
+            phase("Cancelling delivery. Waiting for terminal confirmation.")
+            return
+        raise ValueError(UNCONFIRMED)
+
+    def read_bytes(count):
+        while len(buffer) < count:
+            expire()
+            if selector.select(.025):
+                chunk = os.read(child.stdout.fileno(), 65536)
+                if not chunk:
+                    raise ValueError(UNCONFIRMED)
+                buffer.extend(chunk)
+        data = bytes(buffer[:count]); del buffer[:count]
+        return data
+
+    def decode(raw):
+        try:
+            value = json.loads(raw)
+        except (ValueError, TypeError):
+            raise ValueError(UNCONFIRMED) from None
+        if not isinstance(value, dict):
+            raise ValueError(UNCONFIRMED)
+        return value
+
+    try:
+        child.stdin.write(b'{"jsonrpc":"2.0","id":0,"method":"hello","params":{"framed":true}}\n')
+        child.stdin.flush()
+        line = bytearray()
+        while not line.endswith(b"\n"):
+            line.extend(read_bytes(1))
+        if not isinstance(decode(line).get("result"), dict):
+            raise ValueError(UNCONFIRMED)
+        identifier, send_inflight = 1, True
+        phase("Waiting for terminal confirmation.")
+        request(identifier, "terminal.send", dict(terminal=target, text=payload))
+        while True:
+            expire()
+            if force.exists() and not cancelled and not forced:
+                frame(dict(jsonrpc="2.0", method="$/cancelRequest", params={"id": identifier}))
+                cancelled = True
+                phase("Send now requested. Cancelling the waiting delivery.")
+            if not buffer and not selector.select(.025):
+                continue
+            channel, kind, length = struct.unpack("<IBI", read_bytes(9))
+            if length > 16 * 1024 * 1024:
+                raise ValueError(UNCONFIRMED)
+            raw = read_bytes(length)
+            if channel or kind:
+                continue
+            response = decode(raw)
+            if response.get("id") != identifier:
+                if "id" not in response and not isinstance(response.get("method"), str):
+                    raise ValueError(UNCONFIRMED)
+                continue
+            if "error" in response:
+                error = response["error"]
+                data = error.get("data") if isinstance(error, dict) else None
+                if not isinstance(data, dict):
+                    raise ValueError(UNCONFIRMED)
+                if (cancelled and send_inflight and data.get("kind") == "cancelled"
+                        and error.get("message") == "send cancelled before typing"):
+                    send_inflight = False
+                    if timed_out:
+                        raise ValueError("Delivery cancelled before typing. Draft preserved.")
+                    if forced:
+                        raise ValueError(UNCONFIRMED)
+                    terminal = check_target(hc, target)
+                    status = terminal.get("status")
+                    if not isinstance(status, dict):
+                        raise ValueError(UNCONFIRMED)
+                    if status.get("app") != "claude-code" or status.get("state") not in {"idle", "done"}:
+                        raise ValueError("Delivery unconfirmed. Clear the idle Claude terminal draft before resending.")
+                    before = command_json([hc, "read", "--json", target], UNCONFIRMED)
+                    rows = prompt_rows(before)
+                    if rows is None or len(rows) > 32:
+                        raise ValueError("Delivery unconfirmed. Clear the terminal draft manually before resending.")
+                    # Down walks to the final visual row; Ctrl+E covers its suffix.
+                    # Repeated Ctrl+U deletes across logical lines. No interrupt key
+                    # can fire if the program starts working while keys wait.
+                    clear = (["ctrl+u"] if empty_prompt(hc, target, before) else
+                             ["ctrl+e"] + ["down"] * len(rows) + ["ctrl+e"] + ["ctrl+u"] * (2 * len(rows) + 2))
+                    identifier, forced = 2, True
+                    deadline = time.monotonic() + force_timeout
+                    phase("Send now is clearing the terminal draft.")
+                    request(identifier, "terminal.keys", dict(terminal=target, keys=clear))
+                    continue
+                raise ValueError(UNCONFIRMED)
+            result = response.get("result")
+            if not isinstance(result, dict) or type(result.get("turn")) is not int or result["turn"] < 0:
+                raise ValueError(UNCONFIRMED)
+            if identifier == 2:
+                if not empty_prompt(hc, target):
+                    raise ValueError("Delivery unconfirmed. The terminal draft is not empty; nothing was sent.")
+                identifier, send_inflight, cancelled = 3, True, False
+                deadline = time.monotonic() + force_timeout
+                phase("Send now is waiting for terminal confirmation (up to 8 seconds).")
+                request(identifier, "terminal.send", dict(terminal=target, text=payload))
+                continue
+            return
+    finally:
+        selector.close()
+        try:
+            child.stdin.close()
+        except OSError:
+            pass
+        child.terminate()
+        try:
+            child.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            child.kill(); child.wait()
+        child.stdout.close()
+
+
+def submit(base, target, session, draft, items, delivery):
+    folder = delivery_folder(base, delivery)
+    folder.mkdir(mode=0o700)
+    try:
+        return submit_entry(base, target, session, draft, items, folder)
+    finally:
+        # Retire the signal path atomically before removing its contents. A late
+        # release cannot add a marker between rmtree's directory scan and rmdir.
+        retired = folder.with_name(folder.name + ".done")
+        folder.rename(retired)
+        shutil.rmtree(retired)
+
+
+def submit_entry(base, target, session, draft, items, folder):
     if target != session:
         raise ValueError("The selected terminal changed.")
     draft = safe_text(draft, multiline=True)
@@ -376,7 +617,7 @@ def submit(base, target, session, draft, items):
     if paths:
         check_target(hc, target)
     payload = "\n".join(([draft] if draft else []) + paths)
-    command_json([hc, "send", "--json", "--", target, payload], "Delivery unconfirmed. Check the terminal before resending.")
+    send_message(hc, target, payload, folder)
     try:
         with (base / "history.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -396,12 +637,12 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="action", required=True)
-    for action in ("skills", "attach", "paste", "send", "history", "target", "capture-folder", "appearance", "request-folder", "preview"):
+    for action in ("skills", "attach", "paste", "send", "release", "history", "target", "capture-folder", "appearance", "request-folder", "preview"):
         sub = commands.add_parser(action)
         sub.add_argument("--home", type=Path)
         if action not in {"skills", "target", "appearance", "request-folder"}:
             sub.add_argument("--session")
-        if action in {"attach", "send", "appearance", "preview"}:
+        if action in {"attach", "send", "release", "appearance", "preview"}:
             sub.add_argument("--input-json", action="store_true")
         if action == "attach":
             sub.add_argument("paths", nargs="*")
@@ -429,6 +670,26 @@ def main():
         raise ValueError("Expected an input object.")
     session = data.get("session", args.session)
     base = session_dir(args.home, session)
+    if args.action == "release":
+        folder = delivery_folder(base, data.get("delivery"))
+        try:
+            info = folder.lstat()
+        except FileNotFoundError:
+            return {"released": False}
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise ValueError("Unsafe delivery directory.")
+        try:
+            fd = os.open(folder / "force", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.close(fd)
+            message = "Send now requested. Waiting for terminal confirmation."
+        except FileExistsError:
+            try:
+                message = (folder / "phase").read_text()
+            except OSError:
+                message = "Send now is already in progress. Waiting for terminal confirmation."
+        except FileNotFoundError:
+            return {"released": False}
+        return {"released": True, "message": message}
     if args.action == "capture-folder":
         return {"destination": tempfile.mkdtemp(dir=base)}
     if args.action == "history":
@@ -459,7 +720,8 @@ def main():
         raise ValueError("Expected a list of attachments.")
     if args.action == "attach":
         return attach(base, inputs)
-    return submit(base, data.get("target", args.target), session, data.get("text", args.text), inputs)
+    return submit(base, data.get("target", args.target), session, data.get("text", args.text), inputs,
+                  data.get("delivery") or uuid.uuid4().hex)
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ never triggers an automatic retry. Canonical `mods/input-target.js` resolves the
 The GPUI adapter cannot write to a subprocess’s stdin directly. It creates a private per-view request
 folder, writes one request file and launches the shared Node adapter with its path. That adapter
 validates the owned private folder, regular file and bounded size, sets 0600 and removes the request
-before dispatch. Requests pass draft text through private files and stdin. Herdr’s `hc send` CLI receives its final payload as an argument. Runtime helper copies are generated
+before dispatch. Requests pass draft text through private files and stdin, including the final framed `hc connect` request. Runtime helper copies are generated
 from canonical sources because Herdr rejects imports that resolve outside the mod folder.
 
 Herdr’s popup and scroll handle keep suggestions outside document flow. The popup anchors to the field because a public caret rectangle is absent.
@@ -61,3 +61,31 @@ and [Herdr’s delivery guards](https://github.com/herdrdev/herdr-core/blob/mast
 The docked field uses the terminal pane's radius and border/focus token names, carried by the installer
 from its source layout. Canonical `mods/styles.js` resolves the live theme tokens for the border.
 The built-in HoverCard owns preview hover delays and keeps its popup inside the window. The original terminal remains visible above the message field.
+
+The right-edge **Send** button submits the literal draft. Enter still accepts suggestions while its menu is open. While a submission is pending,
+that button becomes **Send now**. It signals that exact delivery to cancel its original `terminal.send`
+RPC. Only `error.data.kind: "cancelled"` together with the exact message `send cancelled before typing` permits clearing the terminal draft
+and sending the original payload again. If the original send already typed, its success
+wins and no keys or second send run. An uncertain connection failure is never retried automatically.
+A late release after confirmation does nothing. Enter continues to queue new submissions.
+
+In hc 0.1.23, `send --force` bypasses blocked status but still waits on the draft gate.
+The gate counts human key input rather than reading the visible prompt. Typing then using Ctrl+W
+can leave an empty prompt with a nonzero draft count. Ctrl+U is an explicit EndDraft key in
+[hc's input implementation](https://github.com/herdrdev/herdr-core/blob/master/crates/herdr-core/src/input.rs).
+The composer cannot inspect that private counter, so pending status uses “waiting on terminal”.
+The cursor block and update banner are not evidence of a real draft. After cancellation, Send now
+clears an idle Claude Code draft by moving to the last input row and repeating its documented
+[line deletion keys](https://code.claude.com/docs/en/interactive-mode#text-editing), including the last line's suffix.
+The sequence uses no interrupt key.
+An already empty input uses Ctrl+U to release hc's gate. The adapter then reads the complete current
+prompt and refuses to paste if any draft remains. A faint placeholder is distinguished from actual
+input using the current prompt's styled observer paint, rather than accepting particular words.
+Unknown input layouts, other agent types and working agents require clearing the terminal manually.
+
+The bridge uses the documented [framed API](https://github.com/herdrdev/herdr-core/blob/master/schema/README.md)
+through `hc connect`, with a private per-delivery marker. Ordinary sends wait up to 90 seconds;
+the replacement send waits up to 8 seconds. Expiry requests cancellation and drains replies for
+2 more seconds before closing. A late success wins; only definite before-typing cancellation preserves the draft as unsent.
+Relay cancellation that says it may still have been typed remains unconfirmed and never triggers replay.
+Send now reports phase feedback immediately and on repeated clicks, including the confirmation wait.

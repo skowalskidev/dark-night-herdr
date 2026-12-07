@@ -120,9 +120,19 @@ export default class InlineInput extends View {
     const entry = { draft: empty(), history: [], historyIndex: null, original: null, message: "", imports: 0 };
     entry.delivery = createDelivery({
       send: snapshot => this.request("send", target, snapshot),
+      release: async snapshot => {
+        const result = await this.request("release", target, { session: target, delivery: snapshot.delivery });
+        if (result.released && result.message) {
+          entry.deliveryMessage = result.message;
+          this.notice(target, result.message);
+        } else if (!result.released && entry.delivery.pending)
+          this.notice(target, "Delivery is preparing. Try Send now again if it stays pending.");
+        return result;
+      },
       onChange: () => this.cx.notify(),
       onDelivered: (snapshot, result) => {
         entry.history.push(snapshot);
+        if (entry.message === entry.deliveryMessage) entry.message = "";
         if (result.warning) this.notice(target, result.warning);
       },
       onFailure: ({ error, entries }) => {
@@ -267,13 +277,14 @@ export default class InlineInput extends View {
     this.submit();
   }
 
-  submit() {
-    if (this.items.length) { this.accept(); return; }
+  submit({ acceptSuggestion = true } = {}) {
+    if (acceptSuggestion && this.items.length) { this.accept(); return; }
     const target = this.target;
     if (!target || target !== this.current()) { this.poll(); return; }
     const state = this.session(target);
     if (state.imports) { this.notice(target, "Receiving attachment…"); return; }
-    const entry = { ...state.draft, text: this.field.value(), target, session: target };
+    const entry = { ...state.draft, text: this.field.value(), target, session: target,
+      delivery: Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) };
     if (!entry.text.trim() && !entry.attachments.length) return;
     state.draft = empty();
     state.historyIndex = null;
@@ -281,6 +292,17 @@ export default class InlineInput extends View {
     state.message = "";
     this.restore(state.draft);
     state.delivery.submit(entry);
+  }
+
+  sendButton() {
+    const target = this.target;
+    if (!target || target !== this.current()) { this.poll(); return; }
+    const state = this.session(target);
+    if (!state.delivery.pending) { this.submit({ acceptSuggestion: false }); return; }
+    this.cx.spawn(async () => {
+      try { await state.delivery.force(); }
+      catch (error) { this.notice(target, error.message); }
+    });
   }
 
   paste() {
@@ -482,11 +504,20 @@ export default class InlineInput extends View {
     root = bind(root, "next", () => this.browse(1));
     let body = div().w_full();
     for (const [key, fn] of Object.entries(this.keyActions())) body = bind(body, key, fn);
-    root = root.child(body.child(popup));
+    const pending = state?.delivery?.pending;
+    const label = pending ? "Send now" : "Send";
+    const enabled = Boolean(this.target && (pending || (!state?.imports && (state?.draft.text.trim() || chips.length))));
+    const button = Button.new("inline-send").flex_none().px(10).py(4).rounded(5)
+      .bg(colors.raised).text_color(enabled ? outline.color : frame.muted).text_size(12)
+      .border_1().border_color(enabled ? outline.color : colors.border)
+      .hover(el => el.bg(colors.hover)).disabled(!enabled || Boolean(state?.delivery?.forcing))
+      .accessibility_label(label).tooltip(pending ? "Clear the terminal draft and release the waiting message" : "Send message")
+      .on_click((_, cx) => { cx.stop_propagation(); this.sendButton(); }).child(label);
+    root = root.child(h_flex().w_full().gap(6).items_start().child(body.flex_1().min_w(0).child(popup)).child(button));
     if (chips.length) root = root.child(h_flex().id("attachment-strip").gap(6).px(6).py(3)
       .h(70 * (look.zoom || 1)).flex_none().overflow_x_scrollbar()
       .children(chips.map(item => this.attachment(item, colors, look.zoom || 1, frame.foreground))));
-    if (state?.delivery?.pending) root = root.child(div().px(6).text_size(11).text_color(frame.muted).child(state.delivery.pending + " pending"));
+    if (pending) root = root.child(div().px(6).text_size(11).text_color(frame.muted).child(pending + " pending · waiting on terminal"));
     if (state?.message) root = root.child(div().px(6).text_size(11).text_color(frame.muted).child(state.message));
     return root;
   }
