@@ -540,17 +540,17 @@ def send_message(hc, target, payload, folder, *, timeout=90, cancel_timeout=2, f
                     status = terminal.get("status")
                     if not isinstance(status, dict):
                         raise ValueError(UNCONFIRMED)
-                    if status.get("app") != "claude-code" or status.get("state") not in {"idle", "done"}:
-                        raise ValueError("Delivery unconfirmed. Clear the idle Claude terminal draft before resending.")
+                    # A working Claude still edits its input box; only a dialog (blocked) is refused.
+                    if status.get("app") != "claude-code" or status.get("state") not in {"idle", "done", "working"}:
+                        raise ValueError("Delivery unconfirmed. Clear the Claude terminal draft before resending.")
                     before = command_json([hc, "read", "--json", target], UNCONFIRMED)
-                    rows = prompt_rows(before)
-                    if rows is None or len(rows) > 32:
+                    if prompt_rows(before) is None:
                         raise ValueError("Delivery unconfirmed. Clear the terminal draft manually before resending.")
-                    # Down walks to the final visual row; Ctrl+E covers its suffix.
-                    # Repeated Ctrl+U deletes across logical lines. No interrupt key
-                    # can fire if the program starts working while keys wait.
-                    clear = (["ctrl+u"] if empty_prompt(hc, target, before) else
-                             ["ctrl+e"] + ["down"] * len(rows) + ["ctrl+e"] + ["ctrl+u"] * (2 * len(rows) + 2))
+                    # Ctrl+S stashes the whole draft (any length, restorable with Ctrl+S) without
+                    # arrow keys: Down from the last row selects Claude's background-task footer
+                    # and later keys stop editing the input. Ctrl+U then ends hc's draft count.
+                    # No interrupt key can fire if the program starts working while keys wait.
+                    clear = ["ctrl+u"] if empty_prompt(hc, target, before) else ["ctrl+s", "ctrl+u"]
                     identifier, forced = 2, True
                     deadline = time.monotonic() + force_timeout
                     phase("Send now is clearing the terminal draft.")
@@ -583,6 +583,50 @@ def send_message(hc, target, payload, folder, *, timeout=90, cancel_timeout=2, f
         child.stdout.close()
 
 
+PLACEHOLDER = re.compile(r"\[(?:Image #\d+|Pasted text #\d+[^\]]*)\]")
+
+
+def held_draft(screen, draft):
+    """True when Claude's input box still shows exactly this submission unsent; None while pasting."""
+    rows = prompt_rows(screen)
+    if not rows:
+        return False
+    lines = screen["text"].splitlines()
+    rules = [i for i, row in enumerate(lines) if re.fullmatch(r"─{4,}", row)]
+    if any("Pasting…" in row for row in lines[rules[-1] + 1:]):
+        return None
+    shown = " ".join(rows)[1:]
+    text = re.sub(r"\s+", "", PLACEHOLDER.sub("", shown))
+    if not shown.strip():
+        return False
+    # Claude collapses a long paste into a placeholder. hc's draft gate typed into an
+    # empty input, so a box holding only placeholders is this submission.
+    return text == re.sub(r"\s+", "", draft) or (not text and "[Pasted text #" in shown)
+
+
+def press_held_enter(hc, target, draft, *, settle=1.0, limit=60.0, presses=5):
+    """Claude Code can drop the Enter that follows a paste while it attaches an image, runs
+    hooks or compacts. Press Enter again, at most `presses` times, only while the input box has
+    shown exactly this text for `settle` seconds. False means the text is still held."""
+    deadline, since = time.monotonic() + limit, None
+    try:
+        while time.monotonic() < deadline:
+            held = held_draft(command_json([hc, "read", "--json", target], UNCONFIRMED), draft)
+            if held is False:
+                return True
+            if held is None:
+                since = None
+            elif since is None:
+                since = time.monotonic()
+            elif presses and time.monotonic() - since >= settle:
+                command_json([hc, "keys", "--json", target, "enter"], UNCONFIRMED)
+                presses, since = presses - 1, None
+            time.sleep(.1)
+    except ValueError:
+        return True
+    return False
+
+
 def submit(base, target, session, draft, items, delivery):
     folder = delivery_folder(base, delivery)
     folder.mkdir(mode=0o700)
@@ -604,7 +648,7 @@ def submit_entry(base, target, session, draft, items, folder):
     if not draft.strip() and not attachments:
         raise ValueError("The draft is empty.")
     hc = os.environ.get("HERDR_HC", "hc")
-    check_target(hc, target)
+    claude = check_target(hc, target)["status"].get("app") == "claude-code"
     paths = []
     for attachment in attachments:
         path = attachment["path"]
@@ -618,6 +662,8 @@ def submit_entry(base, target, session, draft, items, folder):
         check_target(hc, target)
     payload = "\n".join(([draft] if draft else []) + paths)
     send_message(hc, target, payload, folder)
+    held = claude and not press_held_enter(hc, target, draft)
+    warning = "Claude has not taken this message yet. Check its input before sending more." if held else None
     try:
         with (base / "history.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -629,8 +675,8 @@ def submit_entry(base, target, session, draft, items, folder):
                 os.fsync(f.fileno())
             os.replace(f.name, base / "history.json")
     except (OSError, ValueError, AttributeError):
-        return {"sent": True, "warning": "Sent, but history could not be saved."}
-    return {"sent": True}
+        return {"sent": True, "warning": warning or "Sent, but history could not be saved."}
+    return {"sent": True, "warning": warning} if warning else {"sent": True}
 
 
 def main():

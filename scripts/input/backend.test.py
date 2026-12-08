@@ -39,9 +39,17 @@ elif action == 'put':
 elif action == 'send':
     print('{"turn":1}')
 elif action == 'keys':
+    taken = os.environ.get('HC_TAKEN_AFTER')
+    if taken:
+        presses = Path(os.environ['HC_LOG']).with_name('presses')
+        count = int(presses.read_text()) + 1 if presses.exists() else 1
+        presses.write_text(str(count))
     print('{"turn":1}')
 elif action == 'read':
-    print(json.dumps(dict(complete=True,how='screen',text=os.environ.get('HC_READ_TEXT','────\\n❯\\n────'))))
+    presses = Path(os.environ['HC_LOG']).with_name('presses')
+    taken = os.environ.get('HC_TAKEN_AFTER')
+    done = taken and presses.exists() and int(presses.read_text()) >= int(taken)
+    print(json.dumps(dict(complete=True,how='screen',text='────\\n❯\\n────' if done else os.environ.get('HC_READ_TEXT','────\\n❯\\n────'))))
 elif action == 'attach':
     sys.stdout.write(os.environ.get('HC_PAINT',''))
 elif action == 'connect':
@@ -273,7 +281,8 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
         self.assertTrue(self.call("send", data=payload)["sent"])
         self.env.update(HC_FOREGROUND="zsh", HC_ARGV=json.dumps(["zsh", launcher]))
         self.call("send", data=payload, fail=True)
-        self.assertEqual([c[0] for c in self.calls()], ["get","send","get"])
+        # A Claude send reads the input box once; an empty box presses nothing.
+        self.assertEqual([c[0] for c in self.calls()], ["get","send","read","get"])
 
     def test_paste_and_submit_indented_multiline_text(self):
         text = "if ok:\r\n\tfirst()\r\tsecond()"
@@ -320,7 +329,7 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
             self.assertFalse(self.call("release",data=dict(session="t1",delivery=delivery))["released"])
             self.assertFalse((self.home/".local/state/dark-night-herdr/input/t1"/("delivery-"+delivery)).exists())
 
-    def protocol(self, *, text="────\n❯\n────", timeout=1, malformed="normal", cancel_message="send cancelled before typing", race=False, wait_all=False):
+    def protocol(self, *, text="────\n❯\n────", status="idle", timeout=1, malformed="normal", cancel_message="send cancelled before typing", race=False, wait_all=False):
         import importlib.util
         import inspect
         import time
@@ -329,7 +338,7 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
         backend = importlib.util.module_from_spec(spec); spec.loader.exec_module(backend)
         folder = self.home / "delivery"; folder.mkdir(exist_ok=True)
         env = dict(self.env, HC_WAIT="1", HC_APP="claude-code", HC_FOREGROUND="claude",
-                   HC_READ_TEXT=text, HC_CANCEL_MESSAGE=cancel_message)
+                   HC_READ_TEXT=text, HC_CANCEL_MESSAGE=cancel_message, HC_STATUS=status)
         if race: env["HC_RACE"]="1"
         if wait_all: env["HC_WAIT_ALL"]="1"
         env["HC_CANCEL_DELAY"]=".05"
@@ -345,16 +354,71 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
                     return backend.send_message(str(self.hc), "t1", "once", folder)
             return backend.send_message(str(self.hc), "t1", "once", folder)
 
-    def test_force_clears_whole_input_and_refuses_remaining_multiline_text(self):
+    def test_force_stashes_whole_input_without_arrows_and_refuses_remaining_text(self):
         (self.home / "delivery").mkdir(); (self.home / "delivery/force").touch()
         with self.assertRaisesRegex(ValueError,"unconfirmed"):
             self.protocol(text="────\n❯ first line\n  remaining suffix\n────", cancel_message="send cancelled before typing")
         calls=self.calls()
         self.assertEqual(sum(c[0]=="send" for c in calls),1)
         keys=next(c[4:] for c in calls if c[0]=="keys")
-        self.assertEqual(keys,["ctrl+e","down","down","ctrl+e"]+["ctrl+u"]*6)
-        self.assertNotIn("ctrl+c",keys)
+        # Down from the last row selects Claude's background-task footer; Ctrl+S stashes any length.
+        self.assertEqual(keys,["ctrl+s","ctrl+u"])
+        self.assertFalse({"ctrl+c","esc","down","up"} & set(keys))
         self.assertTrue(any(c[0]=="read" for c in calls))
+
+    def test_force_sends_now_while_claude_works_but_never_into_a_dialog(self):
+        (self.home / "delivery").mkdir(); (self.home / "delivery/force").touch()
+        self.protocol(status="working")
+        self.assertEqual(sum(c[0]=="send" for c in self.calls()),2)
+        start=len(self.calls())
+        with self.assertRaises(ValueError):
+            self.protocol(status="blocked")
+        self.assertFalse(any(c[0]=="keys" for c in self.calls()[start:]))
+
+    def backend(self):
+        import importlib.util
+        spec=importlib.util.spec_from_file_location("held_backend",ADAPTER)
+        module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+        return module
+
+    def test_held_draft_matches_only_this_unsent_submission(self):
+        held=self.backend().held_draft
+        screen=lambda box,below="": dict(complete=True,how="screen",text="out\n────\n"+box+"\n────\n"+below)
+        draft="Look, after my branches are merged, they stay. "
+        self.assertTrue(held(screen("❯\u00a0[Image #171]Look, after my branches are\n  merged, they stay."),draft))
+        self.assertIsNone(held(screen("❯ [Image #3]Look, after my branches are merged, they stay.","  Pasting…"),draft))
+        self.assertTrue(held(screen("❯ [Pasted text #2 +40 lines][Image #4]"),"long\n"*40))
+        for box in ("❯\u00a0","❯ Press up to edit queued messages","❯ humanLook, after my branches are merged, they stay.",
+                    "❯ [Image #3]"):
+            with self.subTest(box=box): self.assertFalse(held(screen(box),draft))
+        self.assertFalse(held(dict(complete=True,how="screen",text="no input box"),draft))
+
+    def test_claude_send_repeats_enter_only_while_its_own_text_is_held(self):
+        self.env.update(HC_APP="claude-code",HC_FOREGROUND="claude")
+        # Image attach, hooks or compaction swallowed the first Enter, then the second.
+        for box,taken,expected in (("❯ [Image #9]see this","2",2),("❯ ","1",0),("❯ someone else's draft","1",0)):
+            (self.home/"presses").unlink(missing_ok=True)
+            start=len(self.calls())
+            self.env.update(HC_READ_TEXT="────\n"+box+"\n────",HC_TAKEN_AFTER=taken)
+            with self.subTest(box=box):
+                result=self.call("send",data=dict(target="t1",session="t1",text="see this"))
+                self.assertEqual(result,{"sent":True})
+                keys=[c for c in self.calls()[start:] if c[0]=="keys"]
+                self.assertEqual([c[-1] for c in keys],["enter"]*expected)
+        self.env.update(HC_APP="codex",HC_FOREGROUND="codex",HC_READ_TEXT="────\n❯ see this\n────")
+        start=len(self.calls())
+        self.call("send",data=dict(target="t1",session="t1",text="see this"))
+        self.assertFalse(any(c[0] in {"keys","read"} for c in self.calls()[start:]))
+
+    def test_held_enter_is_bounded_and_reports_text_still_held(self):
+        from unittest.mock import patch
+        backend=self.backend()
+        with patch.dict(os.environ,dict(self.env,HC_READ_TEXT="────\n❯ [Image #9]see this\n────")):
+            self.assertFalse(backend.press_held_enter(str(self.hc),"t1","see this",settle=.05,limit=6,presses=3))
+        self.assertEqual(sum(c[0]=="keys" for c in self.calls()),3)
+        with patch.dict(os.environ,dict(self.env,HC_READ_TEXT="────\n❯ [Image #9]see this\n────\n  Pasting…")):
+            self.assertFalse(backend.press_held_enter(str(self.hc),"t1","see this",settle=.05,limit=.5))
+        self.assertEqual(sum(c[0]=="keys" for c in self.calls()),3)
 
     def test_timeout_requests_cancel_and_waits_for_acknowledgement(self):
         with self.assertRaisesRegex(ValueError,"cancelled before typing"):

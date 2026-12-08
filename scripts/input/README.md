@@ -75,13 +75,23 @@ can leave an empty prompt with a nonzero draft count. Ctrl+U is an explicit EndD
 [hc's input implementation](https://github.com/herdrdev/herdr-core/blob/master/crates/herdr-core/src/input.rs).
 The composer cannot inspect that private counter, so pending status uses “waiting on terminal”.
 The cursor block and update banner are not evidence of a real draft. After cancellation, Send now
-clears an idle Claude Code draft by moving to the last input row and repeating its documented
-[line deletion keys](https://code.claude.com/docs/en/interactive-mode#text-editing), including the last line's suffix.
-The sequence uses no interrupt key.
-An already empty input uses Ctrl+U to release hc's gate. The adapter then reads the complete current
+stashes an idle or working Claude Code draft with its documented
+[Ctrl+S stash](https://code.claude.com/docs/en/interactive-mode#keyboard-shortcuts) (Ctrl+S on an empty
+prompt brings it back), then presses Ctrl+U to release hc's gate. It presses no arrow key: Down from the
+last row selects Claude's background-task footer, and later keys stop editing the input. The sequence
+uses no interrupt key. An already empty input uses Ctrl+U alone. The adapter then reads the complete current
 prompt and refuses to paste if any draft remains. A faint placeholder is distinguished from actual
 input using the current prompt's styled observer paint, rather than accepting particular words.
-Unknown input layouts, other agent types and working agents require clearing the terminal manually.
+Unknown input layouts, other agent types and a Claude dialog (blocked) require clearing the terminal manually.
+
+Each submission stays its own entry, matching Claude Code's
+[message queue](https://code.claude.com/docs/en/interactive-mode#queue-messages-while-claude-works).
+Claude Code can drop the Enter that follows a paste while it attaches an image (`Pasting…`), runs
+hooks or compacts, leaving the text in its input where the next message would append to it.
+After a confirmed Claude send, the adapter reads the input box. While it holds exactly this
+submission (image and pasted-text placeholders aside) for one second, it presses Enter, at most five
+times within 60 seconds. Any other text, an empty box or a queued message stops it. If the text is
+still held, the send reports a warning instead of a failure, so the draft is never restored twice.
 
 The bridge uses the documented [framed API](https://github.com/herdrdev/herdr-core/blob/master/schema/README.md)
 through `hc connect`, with a private per-delivery marker. Ordinary sends wait up to 90 seconds;
