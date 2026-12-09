@@ -9,20 +9,28 @@ import { frameStyle, inputOutline } from "./styles.js";
 const fieldContext = "HerdrInlineMessage";
 const action = key => "herdr_inline_" + key;
 
-// The textarea's own key context is "Input", and its parent elements (the
-// Popup that anchors the menu, the textarea frame) sit between it and ours, so
-// an ancestor predicate such as "HerdrInlineChoices > Input" never matched and
-// Tab, arrows and Escape fell to the textarea's built-in bindings. Bind the
-// menu and history keys on the Input itself: a later binding wins over base's
-// at the same depth, and keyActions() registers a handler only while the menu
-// or history is active, so in every other state, and in every other Input, the
-// action finds no handler and the key falls through to the textarea. Enter
-// arrives as the textarea's submit event and Cmd+V through keys.json.
+// The keys the field claims depend on its state (keyMode): the suggestion
+// menu's while it is open, history recall while the draft is empty or
+// recalled, only Ctrl+P/Ctrl+N otherwise. Each state names its own key context
+// on the element that directly wraps the textarea, and every binding requires
+// that context as the parent of the textarea's own "Input" context. So a key
+// is bound only while a handler for it is rendered: an action nobody handles
+// does not fall through to the textarea, Herdr runs it as a command and shows
+// an "unknown command" toast. The field's direct wrapper matters: an ancestor
+// further out (the Popup that anchors the menu) never matched. Enter arrives
+// as the textarea's submit event and Cmd+V through keys.json.
+const keyContexts = { menu: "HerdrInlineMenu", history: "HerdrInlineHistory", idle: "HerdrInlineField" };
+const claimedKeys = {
+  menu: [["up", "up"], ["down", "down"], ["tab", "accept"], ["escape", "dismiss"]],
+  history: [["up", "up"], ["down", "down"]],
+  idle: []
+};
 export function keyBindings() {
-  const binding = (keystroke, key) => ({ keystroke, action: action(key), context: "Input" });
-  return [
-    binding("ctrl-p", "previous"), binding("ctrl-n", "next"), binding("up", "up"), binding("down", "down"), binding("tab", "accept"), binding("escape", "dismiss")
-  ];
+  const binding = (keystroke, key, mode) => ({ keystroke, action: action(key), context: keyContexts[mode] + " > Input" });
+  return Object.keys(keyContexts).flatMap(mode => [
+    binding("ctrl-p", "previous", mode), binding("ctrl-n", "next", mode),
+    ...claimedKeys[mode].map(([keystroke, key]) => binding(keystroke, key, mode))
+  ]);
 }
 const empty = () => ({ text: "", attachments: [] });
 
@@ -226,16 +234,24 @@ export default class InlineInput extends View {
     } catch (error) { this.notice(this.target, error.message); }
   }
 
-  // Which keys the field claims right now: the suggestion menu's while it is
-  // open, history recall while the draft is empty or recalled, none otherwise.
-  keyActions() {
+  // Which keys the field claims right now (see keyBindings): the suggestion
+  // menu's while it is open, history recall while the draft is empty or
+  // recalled, none otherwise.
+  keyMode() {
     const state = this.sessions.get(this.target);
+    if (this.items.length) return "menu";
+    if (state?.historyIndex != null || !state?.draft.text) return "history";
+    return "idle";
+  }
+
+  keyActions() {
+    const mode = this.keyMode();
     const move = to => { this.at = to; this.menuScroll.scroll_to_item(to); this.cx.notify(); };
-    if (this.items.length) return {
+    if (mode === "menu") return {
       up: () => move(Math.max(0, this.at - 1)), down: () => move(Math.min(this.items.length - 1, this.at + 1)),
       accept: () => this.accept(), dismiss: () => this.dismiss()
     };
-    if (state?.historyIndex != null || !state?.draft.text) return { up: () => this.browse(-1), down: () => this.browse(1) };
+    if (mode === "history") return { up: () => this.browse(-1), down: () => this.browse(1) };
     return {};
   }
 
@@ -486,7 +502,7 @@ export default class InlineInput extends View {
       .on_item_click((value, cx) => { cx.stop_propagation(); this.accept(this.items.findIndex(item => item.value === value)); });
     // A press on the text itself places the caret natively; only presses on the
     // rest of the frame reach the root's focusEnd().
-    const intrinsic = div().id("inline-field-size").w_full().flex_none()
+    const intrinsic = div().id("inline-field-size").w_full().flex_none().key_context(keyContexts[this.keyMode()])
       .on_click((_, cx) => cx.stop_propagation()).on_size_change(size => {
       this.intrinsicHeight = size.height;
       this.fitFooter();

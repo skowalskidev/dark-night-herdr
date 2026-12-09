@@ -325,14 +325,37 @@ test("terminal background remains the source while field text stays readable in 
  assert.equal(frame.muted,colors.accent_foreground);
 });
 
-test("Tab, arrows and Escape are bound on the textarea's own context, not through ancestors", () => {
+test("every bound key has a rendered handler: keys are bound only under the context of the state that claims them", async () => {
   const f = fixture();
-  const byKey = Object.fromEntries(f.bindings.map(b => [b.keystroke, b]));
-  for (const [keystroke, name] of [["tab", "accept"], ["up", "up"], ["down", "down"], ["escape", "dismiss"], ["ctrl-p", "previous"], ["ctrl-n", "next"]]) {
-    assert.equal(byKey[keystroke]?.action, "herdr_inline_" + name, keystroke);
-    assert.equal(byKey[keystroke].context, "Input", keystroke);
+  f.app.renderContext = f.context;
+  const byContext = {};
+  for (const b of f.bindings) {
+    assert.match(b.context, /^HerdrInline(Menu|History|Field) > Input$/, b.keystroke + " is scoped to the field, never every Input");
+    (byContext[b.context] ??= {})[b.keystroke] = b.action;
   }
-  assert.equal(byKey.enter, undefined, "Enter arrives as the textarea's submit event");
+  assert.deepEqual(byContext["HerdrInlineMenu > Input"], { "ctrl-p": "herdr_inline_previous", "ctrl-n": "herdr_inline_next",
+    up: "herdr_inline_up", down: "herdr_inline_down", tab: "herdr_inline_accept", escape: "herdr_inline_dismiss" });
+  assert.deepEqual(byContext["HerdrInlineHistory > Input"], { "ctrl-p": "herdr_inline_previous", "ctrl-n": "herdr_inline_next",
+    up: "herdr_inline_up", down: "herdr_inline_down" });
+  assert.deepEqual(byContext["HerdrInlineField > Input"], { "ctrl-p": "herdr_inline_previous", "ctrl-n": "herdr_inline_next" },
+    "a typed draft leaves arrows, Tab and Escape to the textarea");
+  assert.equal(f.bindings.find(b => b.keystroke === "enter"), undefined, "Enter arrives as the textarea's submit event");
+  // In each state, the rendered wrapper names the context, and each key that context binds has a handler.
+  await f.app.index.start();
+  const check = mode => {
+    const nodes = renderTree(f.app, { background: "#000000", foreground: "#ffffff", border: "#333333", remote: "#7ab8f5" });
+    const wrapper = nodes.find(n => n.calls.id?.[0] === "inline-field-size");
+    const context = wrapper.calls.key_context[0];
+    assert.equal(f.app.keyMode(), mode);
+    const handled = new Set(nodes.flatMap(n => n.actions ?? []));
+    for (const name of Object.values(byContext[context + " > Input"]))
+      assert.ok(handled.has(name), mode + ": " + name + " is bound but has no handler");
+  };
+  check("history");
+  f.type("/tools");
+  check("menu");
+  f.app.keyActions().dismiss();
+  check("idle");
 });
 
 test("Tab accepts the highlighted suggestion, arrows move it, and the keys fall through when no menu is open", async () => {
@@ -380,6 +403,7 @@ function renderTree(app, colors) {
       if (key in target) return target[key];
       return (...args) => {
         target.calls[key] = args;
+        if (key === "on_action") (target.actions ??= []).push(args[0]);
         if (key === "child" || key === "content") target.kids.push(args[0]);
         if (key === "children") target.kids.push(...args[0]);
         if (key === "when" && args[0]) return args[1](proxy);
