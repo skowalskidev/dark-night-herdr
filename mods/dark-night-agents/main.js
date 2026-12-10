@@ -2,9 +2,10 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, watchFolder, readTextFile, home, appHome } from "herdr";
+import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, watchFolder, readTextFile, home, appHome, exec, hc, checking } from "herdr";
 import { roleFor, followRoles, roleIndex } from "./roles.js";
 import { attentionGlyph, machineOf, needsAttention, statusColor, summarize, workerStatus, styleRow, selectedAgent } from "./sidebar.js";
+import { backgroundItems, busyProcesses, claudeProcesses, loadLevel, parseLoad, parsePs, parseStat, recordFile } from "./background.js";
 
 // Agent roles get the remote cloud's treatment (see dark-night-spaces): role colour + icon, from the config's one source.
 let roles = [];   // set by followRoles from init
@@ -97,6 +98,17 @@ function icon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
+// Machine load beside the Agents title: the 1-minute load average against the core count.
+function loadBadge(t, { load, cpus }) {
+  const level = loadLevel({ load, cpus });
+  const color = level === "ok" ? t.dim : statusColor(t, "blocked");
+  return div().id("ag-load").flex_none().px(5).h(16).rounded(4).text_size(10.5).font_medium()
+    .when(level !== "ok", (el) => el.bg(color + "26"))
+    .text_color(color).flex().items_center()
+    .tooltip(`Load ${load.toFixed(1)} on ${cpus} cores (1-minute average)${level === "ok" ? "" : level === "busy" ? ": every core busy" : ": more work than the cores can run"}`)
+    .child(`Load ${Math.round(load)}/${cpus}`);
+}
+
 export default class Agents extends View {
   init(_props, cx) {
     if (props()?.sortMenu) return;
@@ -110,6 +122,96 @@ export default class Agents extends View {
     if (!this.pendingPins.length) localStorage.removeItem("pins");
     this.migratingPins = new Set();
     cx.timer.every(30000, (cx) => cx.notify());
+    // Background work and machine load: ps, sysctl and `hc get`, gently, only while the window shows.
+    this.work = new Map();
+    this.sessions = new Map();
+    cx.timer.every(10000, (cx) => this.scan(cx));
+    this.scan(cx);
+  }
+
+  // Reads each local agent's Claude Code records (background subagents and shells) with their file
+  // times, the busy processes in its tree, and the load. Process names only (ps comm), never arguments.
+  scan(cx) {
+    if (this.scanning || checking() || window()?.visible === false) return;
+    this.scanning = true;
+    cx.spawn(async (cx) => {
+      try {
+        const [ps, sys] = await Promise.all([
+          exec("ps", ["-A", "-o", "pid=,ppid=,%cpu=,comm="]),
+          exec("sysctl", ["-n", "vm.loadavg", "hw.logicalcpu"]),
+        ]);
+        const procs = parsePs(ps.stdout);
+        this.load = parseLoad(sys.stdout);
+        this.uid ??= (await exec("id", ["-u"])).stdout.trim();
+        const found = [];
+        for (const a of agents()) {
+          if (machineOf(a)) continue;
+          const got = await hc(["get", a.address, "--json"]);
+          let info = null;
+          try { info = got.code === 0 ? JSON.parse(got.stdout) : null; } catch { info = null; }
+          if (!info?.pid) continue;
+          found.push({ address: a.address, records: info.records ?? {}, where: await this.session(procs, info.pid), busy: busyProcesses(procs, info.pid) });
+        }
+        const files = found.flatMap((f) => (f.where ? Object.keys(f.records).filter((id) => /^[ab]/.test(id)).map((id) => recordFile(id, f.where)) : []));
+        const times = files.length ? parseStat((await exec("stat", ["-f", "%B %m %N", ...files])).stdout) : new Map();
+        const now = Date.now();
+        this.work = new Map(found.map((f) => [f.address, { items: backgroundItems(f.records, times, now, f.where), busy: f.busy }]));
+        cx.notify();
+      } catch {
+        // A failed read keeps the last picture; the next tick tries again.
+      } finally {
+        this.scanning = false;
+      }
+    });
+  }
+
+  // The Claude Code session a terminal runs, from ~/.claude/sessions/<pid>.json (id and folder only).
+  async session(procs, pid) {
+    const claude = claudeProcesses(procs, pid)[0];
+    if (!claude) return null;
+    if (!this.sessions.has(claude.pid)) {
+      let s = null;
+      try { s = JSON.parse(await readTextFile(`${home()}/.claude/sessions/${claude.pid}.json`) ?? "null"); } catch { s = null; }
+      this.sessions.set(claude.pid, s?.sessionId && s?.cwd ? { home: home(), uid: this.uid, cwd: s.cwd, session: s.sessionId } : null);
+    }
+    return this.sessions.get(claude.pid);
+  }
+
+  // Rows under an agent for its background subagents and shells, then its busiest processes.
+  workRows(t, a, now) {
+    const w = this.work.get(a.address);
+    if (!w) return [];
+    const line = (id, glyph, text, right, tip) => h_flex()
+      .id(id).pl(39).pr(8).h(24).flex_none().gap(7).items_center().text_size(12).rounded(8)
+      .when(Boolean(tip), (el) => el.tooltip(tip))
+      .child(div().w(9).h(17).mr(4).flex_none().self_start().mt(-4).border_l(1.5).border_b(1.5).rounded_bl(6).border_color(t.input))
+      .child(glyph)
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(text))
+      .children(right);
+    const age = (ms) => div().flex_none().text_size(11).text_color(t.dim).child(duration(ms));
+    const items = w.items.map((i) => {
+      const icon = svg(`mods/workspace-chrome/${i.kind === "agent" ? "layers" : "terminal"}.svg`).size(12).flex_none().text_color(t.dim);
+      const right = [];
+      if (i.stale) right.push(div().flex_none().px(5).h(16).rounded(4).bg(statusColor(t, "blocked") + "26").text_size(10.5)
+        .text_color(statusColor(t, "blocked")).flex().items_center().child(`stale ${duration(now - i.changed)}`));
+      if (i.born) right.push(age(now - i.born));
+      right.push(i.state === "working" && !i.stale
+        ? svg("mods/workspace-chrome/spinner.svg").size(11).mx(1).flex_none().text_color(statusColor(t, "working")).spin(900)
+        : div().size(7).mx(3).flex_none().rounded(4).border(1.5).border_color(t.dim));
+      const kind = i.kind === "agent" ? "Background subagent" : "Background shell";
+      const tip = i.stale ? `${kind}: no progress for ${duration(now - i.changed)}` : i.changed ? `${kind}: last progress ${duration(now - i.changed)} ago` : kind;
+      return line(`bg-${a.address}-${i.id}`, icon, i.title, right, tip);
+    });
+    const busy = w.busy.top.map((p) => line(`cpu-${a.address}-${p.pid}`,
+      svg("mods/workspace-chrome/server.svg").size(12).flex_none().text_color(t.dim), p.name,
+      [div().flex_none().text_size(11).font_medium().text_color(p.cpu >= 100 ? statusColor(t, "blocked") : t.dim).child(`${p.cpu}%`)],
+      `Process in this agent's tree: ${p.cpu}% of one core`));
+    return [...items, ...busy];
+  }
+
+  workCount(a) {
+    const w = this.work.get(a.address);
+    return w ? { items: w.items.length, stale: w.items.filter((i) => i.stale).length, cpu: w.busy.total } : { items: 0, stale: 0, cpu: 0 };
   }
 
   // Stamps agents whose state changed. Done and idle count as one: looking at a
@@ -286,9 +388,11 @@ export default class Agents extends View {
 
     const withKids = (a, i) => {
       const subs = collapsed ? [] : childrenOf(a);
-      const r = row(a, i, subs);
+      const work = collapsed ? [] : this.workRows(t, a, now);
+      const r = row(a, i, subs, work.length > 0);
       if (this.folded.has(a.address)) return [r];
-      return [r, ...subs.map((s) => this.subRow(t, s, shown, byPriority))];
+      // Its own background work first: it runs inside this agent, while sub-agents are terminals of their own.
+      return [r, ...work, ...subs.map((s) => this.subRow(t, s, shown, byPriority))];
     };
 
     // Keep the summary visible while expanding or folding the descendant rows.
@@ -314,7 +418,17 @@ export default class Agents extends View {
           cx.notify();
         })
         .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none())
-        .child(workerCounts(t, workersOf(a)));
+        .when(subs.length > 0, (el) => el.child(workerCounts(t, workersOf(a))))
+        .child(workCounts(a));
+    };
+    // Background subagents and shells (amber-red when any is stale), then the tree's CPU when busy.
+    const workCounts = (a) => {
+      const c = this.workCount(a);
+      return h_flex().flex_none().gap(4).items_center()
+        .tooltip(`${c.items} background task${c.items === 1 ? "" : "s"}${c.stale ? `, ${c.stale} with no progress for 30 min` : ""}. This agent's processes use ${c.cpu}% CPU.`)
+        .when(c.items > 0, (el) => el.child(h_flex().gap(2).items_center().text_color(c.stale ? statusColor(t, "blocked") : t.dim)
+          .child(svg("mods/workspace-chrome/layers.svg").size(11).flex_none()).child(String(c.items))))
+        .when(c.cpu >= 100, (el) => el.child(div().text_color(statusColor(t, "blocked")).child(`${c.cpu}%`)));
     };
 
     // A row reads "space \u00b7 detail": the detail is a tab someone named or the
@@ -336,7 +450,7 @@ export default class Agents extends View {
       if (detail.get(a.address) == null && seen[`${a.space_name}\u0000`] > 1) detail.set(a.address, label(a));
     }
 
-    const row = (a, i, subs = []) => {
+    const row = (a, i, subs = [], hasWork = false) => {
       const on = selectedAgent(a, shown);
       const pic = icon(a.program, 16, t.foreground);
       const more = detail.get(a.address);
@@ -398,7 +512,7 @@ export default class Agents extends View {
         })
         .on_click(() => run("pane.focus", { pane: a.pane }))
         .when(Boolean(pic), el => el.child(div().id(`agent-fold-${a.address}`)
-          .when(subs.length > 0, el => el.on_click((_e, cx) => {
+          .when(subs.length > 0 || hasWork, el => el.on_click((_e, cx) => {
             cx.stop_propagation();
             this.folded.has(a.address) ? this.folded.delete(a.address) : this.folded.add(a.address);
             cx.notify();
@@ -408,7 +522,7 @@ export default class Agents extends View {
           .when(full && Boolean(role), el => el.child(svg(`mods/dark-night-spaces/${role}.svg`).size(11).flex_none().text_color(t[role] ?? t.accent)))
           .when(full && Boolean(more), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${more}`))))
         .when(Boolean(machine), el => el.child(machineTag(t, machine)))
-        .when(subs.length > 0, el => el.child(fold(a, subs)))
+        .when(subs.length > 0 || hasWork, el => el.child(fold(a, subs)))
         .when(this.hovered === a.address, el => el.child(pin))
         .when(this.hovered !== a.address && Boolean(when), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - when))))
         .child(this.status(t, a, byPriority && !isPinned));
@@ -477,7 +591,9 @@ export default class Agents extends View {
             .flex_none()
             .items_center()
             .justify_between()
-            .child(div().text_size(11.5).font_medium().text_color(t.dim).child("Agents"))
+            .child(h_flex().gap(8).items_center()
+              .child(div().text_size(11.5).font_medium().text_color(t.dim).child("Agents"))
+              .when(Boolean(this.load), (el) => el.child(loadBadge(t, this.load))))
             .child(
               div()
                 .id("ag-sort")
