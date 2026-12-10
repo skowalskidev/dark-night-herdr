@@ -20,6 +20,8 @@ struct Attachment: Codable {
 
 struct PasteResult: Codable {
     var attachments: [Attachment] = []
+    // Local non-image (or over-limit image) files: the backend copies these by path, as for a drop.
+    var files: [String]? = nil
     var text: String?
     var error: String?
 }
@@ -66,6 +68,15 @@ func saveImage(_ data: Data, name: String?, expected: UTType? = nil, in folder: 
         throw error
     }
     return Attachment(path: target.path, name: name ?? "Clipboard.\(type.2)")
+}
+
+// An image small enough to read is imported as bytes; anything else stays a file path.
+func isImageFile(_ url: URL) -> Bool {
+    guard let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image) else { return false }
+    var info = stat()
+    // A missing or unreadable image still goes through importFile, which says why.
+    guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return true }
+    return info.st_size <= imageLimit
 }
 
 func importFile(_ url: URL, in folder: URL) throws -> Attachment {
@@ -179,6 +190,7 @@ func capture(_ board: NSPasteboard, in folder: URL,
              hasPromise: (NSPasteboard) -> Bool = containsFilePromise) throws -> PasteResult {
     try ensurePrivateDirectory(folder)
     var saved: [Attachment] = []
+    var files: [String] = []
     do {
         let items = board.pasteboardItems ?? []
         var scopedURLs: [URL]?
@@ -202,7 +214,15 @@ func capture(_ board: NSPasteboard, in folder: URL,
                     if scopedURLs == nil {
                         scopedURLs = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
                     }
-                    saved.append(try importFile(scopedURLs?.first { $0 == url } ?? url, in: folder))
+                    let source = scopedURLs?.first { $0 == url } ?? url
+                    if isImageFile(source) {
+                        saved.append(try importFile(source, in: folder))
+                    } else {
+                        guard source.host.map({ $0.isEmpty || $0 == "localhost" }) ?? true else {
+                            throw PasteError("Paste a local file.")
+                        }
+                        files.append(source.path)
+                    }
                     continue
                 } catch { fallbackError = error }
             }
@@ -210,7 +230,7 @@ func capture(_ board: NSPasteboard, in folder: URL,
                 saved.append(try importPromise(board, index: index, item: item, in: folder))
             } else if let fallbackError { throw fallbackError }
         }
-        if !saved.isEmpty { return PasteResult(attachments: saved) }
+        if !saved.isEmpty || !files.isEmpty { return PasteResult(attachments: saved, files: files.isEmpty ? nil : files) }
         if hasPromise(board) {
             // AppKit raises NSInternalInconsistencyException if a CLI calls receivePromisedFiles
             // outside an active NSDraggingDestination callback.

@@ -38,3 +38,33 @@ export function contrastRatio(a, b) {
   const x = luminance(a), y = luminance(b);
   return x === null || y === null ? 0 : (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
+
+// The Send button: a prominent accent-filled button (Apple HIG Buttons: "use a
+// prominent button style so the system can apply an accent color to the
+// button's background"; "Always include a press state for a custom button").
+// Hover moves the fill away from the page, press sinks it toward the page, keyboard focus adds a foreground ring, and disabled drops the
+// fill (WCAG 1.4.11 exempts inactive controls from 3:1).
+export function sendButtonStyle(colors, fill) {
+  const background = colors.background ?? colors.surface ?? "#000000";
+  const text = [colors.accent_foreground, colors.solid_foreground, background, "#000000", "#ffffff"]
+    .find(color => contrastRatio(color, fill) >= 4.5) || "#000000";
+  // Hover moves away from the page (brighter on a dark page, darker on a light
+  // one) so it gains emphasis; press moves toward the page.
+  const darkPage = contrastRatio(background, "#000000") < contrastRatio(background, "#ffffff");
+  const toward = (color, fraction) => {
+    for (let f = fraction; f > 0.02; f -= 0.04) {
+      const next = mix(color, fill, f);
+      if (contrastRatio(text, next) >= 4.5) return next;
+    }
+    return fill;
+  };
+  return {
+    fill, text,
+    hover: toward(darkPage ? "#ffffff" : "#000000", 0.22),
+    pressed: toward(background, 0.22),
+    // WCAG 2.4.13: the focus indicator differs from the unfocused fill by 3:1.
+    ring: [colors.foreground, text, background, "#ffffff", "#000000"].find(color => contrastRatio(color, fill) >= 3) || text,
+    disabledText: [colors.muted, colors.dim, colors.foreground].find(color => contrastRatio(color, background) >= 3) || colors.foreground,
+    disabledBorder: colors.border ?? mix(colors.foreground ?? "#ffffff", background, 0.25)
+  };
+}

@@ -104,3 +104,56 @@ test('Unicode drafts preserve text around a replaced token', async () => {
   assert.equal(applied.cursor,applied.text.indexOf('then'))
   index.close()
 })
+
+const shipSkills = [
+  {name:'sk:ship-full-detailed-workflow',description:'Full ship harness'},
+  {name:'sk:ship-finish-line-merge-or-close',description:'Merge or close'},
+  {name:'sk:ship-pr'},{name:'sk:work-full-detailed-workflow'},{name:'ship'},{name:'verify',description:'Check it'},
+  ...Array.from({length:300},(_,n) => ({name:`pack${n % 7}:group-${n}-tool-${n % 13}`,description:'filler skill '+n}))
+]
+async function shipIndex() {
+  const index = createSkillIndex({load: async () => ({skills:shipSkills})})
+  await index.start()
+  const top = query => index.complete(query, query.length).items.map(item => item.value)
+  return {index, top}
+}
+
+test('words match in any order, across dashes, colons and extra trailing words', async () => {
+  const {index, top} = await shipIndex()
+  for (const query of ['/full ship','/ship full','/full-ship','/sk:ship full','/full ship extra','/full_ship','/FULL Ship','/full ship-'])
+    assert.equal(top(query)[0],'sk:ship-full-detailed-workflow',query)
+  assert.ok(top('/ship fin').includes('sk:ship-finish-line-merge-or-close'))
+  assert.equal(top('/ship fin')[0],'sk:ship-finish-line-merge-or-close')
+  assert.ok(top('/full ship').includes('sk:work-full-detailed-workflow'),'one-word partial matches still listed below')
+  assert.equal(top('/ship')[0],'ship','an exact name ranks first')
+  assert.equal(top('/sk:ship-pr')[0],'sk:ship-pr')
+  index.close()
+})
+
+test('the menu closes on a trailing space and a sentence after an exact skill opens none', async () => {
+  const {index, top} = await shipIndex()
+  assert.deepEqual(top('/full ship '),[])
+  assert.deepEqual(top('/verify the result'),[])
+  assert.deepEqual(top('/verify a'),[])
+  assert.deepEqual(top('/full ship then do one two three four'),[],'more than six words is prose')
+  index.close()
+})
+
+test('accepting a multi-word query replaces the whole span and keeps surrounding text', async () => {
+  const {index} = await shipIndex()
+  const text = 'please /ship full and more'
+  const cursor = text.indexOf(' and')
+  const result = index.complete(text, cursor)
+  assert.equal(result.prefix,'/ship full')
+  const applied = index.apply(text, cursor, result.items[0])
+  assert.equal(applied.text,'please /sk:ship-full-detailed-workflow and more')
+  index.close()
+})
+
+test('matching about 300 skills stays well under a frame', async () => {
+  const {index, top} = await shipIndex()
+  const started = performance.now()
+  for (let n = 0; n < 50; n++) top('/group tool ' + n)
+  assert.ok((performance.now() - started) / 50 < 8)
+  index.close()
+})

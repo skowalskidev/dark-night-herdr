@@ -74,8 +74,13 @@ class InputInstallationTests(unittest.TestCase):
                 "layout:dark-night":{"cmd-v":"dark-night-input.paste","cmd-shift-j":"dark-night-input.focus"}})
             self.assertEqual(json.loads(custom_state.read_text())["theme"], "keep")
             mod = profile / "mods" / install.MOD
-            self.assertEqual((mod / "fuzzy.js").read_bytes(), (install.ROOT / "mods/fuzzy.js").read_bytes())
-            self.assertIn("Earendil", (mod / "fuzzy.LICENSE").read_text())
+            for name in install.HELPERS:
+                self.assertEqual((mod / name).read_bytes(), (install.ROOT / "mods" / name).read_bytes(), name)
+                self.assertEqual((install.ROOT / "mods" / install.MOD / name).read_bytes(),
+                                 (install.ROOT / "mods" / name).read_bytes(), "mod copy drifted: " + name)
+            self.assertFalse((mod / "fuzzy.js").exists())
+            for name in install.ICONS:
+                self.assertTrue((mod / name).read_text().startswith("<svg"), name)
             self.assertEqual(json.loads((mod / "runtime.json").read_text())["root"],str(install.ROOT))
 
 

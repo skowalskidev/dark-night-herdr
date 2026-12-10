@@ -5,7 +5,7 @@ import test from "node:test";
 import { sourceAgent } from "../input-target.js";
 import { createDelivery, recoveryDraft } from "../input-delivery.js";
 import { createSkillIndex } from "../skill-index.js";
-import { frameStyle, inputOutline, contrastRatio } from "../styles.js";
+import { frameStyle, inputOutline, contrastRatio, sendButtonStyle, mix } from "../styles.js";
 
 const code = fs.readFileSync(new URL("main.js", import.meta.url), "utf8")
   .replace(/^import .*;$/gm, "").replaceAll("export function ", "function ")
@@ -15,7 +15,7 @@ const wait = () => new Promise(resolve => setImmediate(resolve));
 function fixture(command = null) {
   let expected = "t1", text = "", range = { start: 0, end: 0 };
   const tasks = [], sends = [], callbacks = {}, commands = [], bindings = [];
-  const context = vm.createContext({ View: class {}, inputOutline, VirtualListScrollHandle: { new: () => ({ scroll_to_item() {} }) }, sourceAgent, createDelivery, recoveryDraft, createSkillIndex,
+  const context = vm.createContext({ View: class {}, inputOutline, sendButtonStyle, settings: () => ({ font_size: 13, zoom: 1, terminal_line_height: 1.2 }), VirtualListScrollHandle: { new: () => ({ scroll_to_item() {} }) }, sourceAgent, createDelivery, recoveryDraft, createSkillIndex,
     checking: () => command === null,
     nextCommand: () => { if (command) { const value = command; command = ""; return Promise.resolve(value); } return new Promise(() => {}); },
     run: (...args) => commands.push(args), props: () => ({ root: "/fixture" }),
@@ -277,7 +277,7 @@ test("image preview and remove controls use the native element API and private n
   const app=new context.Inline(), original="/fixture/owned/original.jpg";
   Object.assign(app,{target:"t1",previews:new Map([[original,{thumbnail:"/fixture/owned/previews/small.png",preview:"/fixture/owned/previews/large.png",thumbnail_asset:"data/dark-night-previews/t1/small.png",preview_asset:"data/dark-night-previews/t1/large.png",width:256,height:128}]])});
   let removed, opened;
-  app.openImage=(target,path)=>{opened={target,path};};
+  app.openAttachment=(target,item)=>{opened={target,path:item.path};};
   app.removeAttachment=(target,path)=>{removed={target,path};};
   app.attachment({path:original,name:"original.jpg"},{raised:"#222",popover:"#111"},1);
   assert.deepEqual(nodes.filter(n=>n.kind==="image").map(n=>n.path),["data/dark-night-previews/t1/small.png","data/dark-night-previews/t1/large.png"]);
@@ -309,11 +309,15 @@ test("full-image click opens only its original file through macOS without submit
   const context=vm.createContext({View:class{},exec:async(...args)=>{calls.push(args);return{code:0};}});
   vm.runInContext(code+"\nglobalThis.Inline=InlineInput;",context);
   const app=new context.Inline();app.cx={spawn(fn){tasks.push(fn());}};
-  app.openImage("t1","/fixture/original image.png");
+  app.openAttachment("t1",{path:"/fixture/original image.png",name:"original image.png"});
+  app.openAttachment("t1",{path:"/fixture/bundle.zip",name:"bundle.zip",kind:"archive"});
+  app.openAttachment("t1",{path:"/fixture/notes.md",name:"notes.md",kind:"text"});
   await Promise.all(tasks);
-  assert.equal(calls.length,1);
-  assert.equal(calls[0][0],"/usr/bin/open");
+  assert.equal(calls.length,3);
+  assert.ok(calls.every(call=>call[0]==="/usr/bin/open"));
   assert.deepEqual(Array.from(calls[0][1]),["/fixture/original image.png"]);
+  assert.deepEqual(Array.from(calls[1][1]),["-R","/fixture/bundle.zip"],"an archive is revealed, never expanded");
+  assert.deepEqual(Array.from(calls[2][1]),["-R","/fixture/notes.md"]);
 });
 
 
@@ -325,14 +329,37 @@ test("terminal background remains the source while field text stays readable in 
  assert.equal(frame.muted,colors.accent_foreground);
 });
 
-test("Tab, arrows and Escape are bound on the textarea's own context, not through ancestors", () => {
+test("every bound key has a rendered handler: keys are bound only under the context of the state that claims them", async () => {
   const f = fixture();
-  const byKey = Object.fromEntries(f.bindings.map(b => [b.keystroke, b]));
-  for (const [keystroke, name] of [["tab", "accept"], ["up", "up"], ["down", "down"], ["escape", "dismiss"], ["ctrl-p", "previous"], ["ctrl-n", "next"]]) {
-    assert.equal(byKey[keystroke]?.action, "herdr_inline_" + name, keystroke);
-    assert.equal(byKey[keystroke].context, "Input", keystroke);
+  f.app.renderContext = f.context;
+  const byContext = {};
+  for (const b of f.bindings) {
+    assert.match(b.context, /^HerdrInline(Menu|History|Field) > Input$/, b.keystroke + " is scoped to the field, never every Input");
+    (byContext[b.context] ??= {})[b.keystroke] = b.action;
   }
-  assert.equal(byKey.enter, undefined, "Enter arrives as the textarea's submit event");
+  assert.deepEqual(byContext["HerdrInlineMenu > Input"], { "ctrl-p": "herdr_inline_previous", "ctrl-n": "herdr_inline_next",
+    up: "herdr_inline_up", down: "herdr_inline_down", tab: "herdr_inline_accept", escape: "herdr_inline_dismiss" });
+  assert.deepEqual(byContext["HerdrInlineHistory > Input"], { "ctrl-p": "herdr_inline_previous", "ctrl-n": "herdr_inline_next",
+    up: "herdr_inline_up", down: "herdr_inline_down" });
+  assert.deepEqual(byContext["HerdrInlineField > Input"], { "ctrl-p": "herdr_inline_previous", "ctrl-n": "herdr_inline_next" },
+    "a typed draft leaves arrows, Tab and Escape to the textarea");
+  assert.equal(f.bindings.find(b => b.keystroke === "enter"), undefined, "Enter arrives as the textarea's submit event");
+  // In each state, the rendered wrapper names the context, and each key that context binds has a handler.
+  await f.app.index.start();
+  const check = mode => {
+    const nodes = renderTree(f.app, { background: "#000000", foreground: "#ffffff", border: "#333333", remote: "#7ab8f5" });
+    const wrapper = nodes.find(n => n.calls.id?.[0] === "inline-field-size");
+    const context = wrapper.calls.key_context[0];
+    assert.equal(f.app.keyMode(), mode);
+    const handled = new Set(nodes.flatMap(n => n.actions ?? []));
+    for (const name of Object.values(byContext[context + " > Input"]))
+      assert.ok(handled.has(name), mode + ": " + name + " is bound but has no handler");
+  };
+  check("history");
+  f.type("/tools");
+  check("menu");
+  f.app.keyActions().dismiss();
+  check("idle");
 });
 
 test("Tab accepts the highlighted suggestion, arrows move it, and the keys fall through when no menu is open", async () => {
@@ -380,6 +407,7 @@ function renderTree(app, colors) {
       if (key in target) return target[key];
       return (...args) => {
         target.calls[key] = args;
+        if (key === "on_action") (target.actions ??= []).push(args[0]);
         if (key === "child" || key === "content") target.kids.push(args[0]);
         if (key === "children") target.kids.push(...args[0]);
         if (key === "when" && args[0]) return args[1](proxy);
@@ -392,7 +420,7 @@ function renderTree(app, colors) {
     props: () => ({ paneFrame: { radius: 10 } }), div: () => make("div"), image: p => make("image", p),
     v_flex: () => make("column"), h_flex: () => make("row"), Textarea: { new: () => make("textarea") },
     Popup: { new: (id, trigger) => { const n = make("popup"); n.kids.push(trigger); return n; } },
-    v_virtual_list: () => make("list"), Button: { new: key => make("button", key) }, HoverCard: { new: () => make("hover") },
+    v_virtual_list: () => make("list"), Button: { new: key => make("button", key) }, HoverCard: { new: () => make("hover") }, svg: p => make("svg", p),
     window: { bounds: () => ({ width: 1200, height: 800 }) } });
   app.render();
   return nodes;
@@ -420,7 +448,7 @@ test("a press anywhere on the frame focuses the field at the end; text, thumbnai
   const cx = { stop_propagation() { stopped++; } };
   nodes.find(n => n.calls.id?.[0] === "inline-field-size").calls.on_click[0](null, cx);
   for (const key of ["thumbnail-" + path, "remove-" + path]) {
-    f.app.openImage = () => {}; f.app.removeAttachment = () => {};
+    f.app.openAttachment = () => {}; f.app.removeAttachment = () => {};
     nodes.find(n => n.kind === "button" && n.extra === key).calls.on_click[0](null, cx);
   }
   assert.equal(stopped, 3, "presses on the text, a thumbnail or its remove button never reach the frame");
@@ -454,7 +482,9 @@ test("the single themed right-edge button switches from Send to Send now", async
   f.type("draft");
   let buttons=renderTree(f.app,colors).filter(n=>n.extra==="inline-send");
   assert.equal(buttons.length,1); assert.deepEqual(buttons[0].kids,["Send"]);
-  assert.equal(buttons[0].calls.text_color[0],colors.remote);
+  assert.equal(buttons[0].calls.bg[0],colors.remote,"filled with the accent at rest");
+  assert.ok(contrastRatio(buttons[0].calls.text_color[0],colors.remote)>=4.5,"label readable on the fill");
+  assert.ok(buttons[0].calls.cursor_pointer,"pointer cursor while it can send");
   buttons[0].calls.on_click[0](null,{stop_propagation(){}}); await wait();
   const nodes=renderTree(f.app,colors);
   buttons=nodes.filter(n=>n.extra==="inline-send");
@@ -496,4 +526,119 @@ test("repeated Send now clicks show phase feedback and delivery clears its own n
   assert.equal(f.sends.length,1);assert.equal(f.value(),"new draft");
   f.sends[0].res({sent:true});await wait();
   assert.equal(f.app.session("t1").message,"");assert.equal(f.value(),"new draft");
+});
+
+test("Send button states: strong at rest, hover lifts toward the foreground, press sinks, focus ring, distinct disabled", () => {
+  const colors={remote:"#7ab8f5",accent_foreground:"#000000",background:"#000000",foreground:"#c4c6cc",muted:"#888888",border:"#333333"};
+  const look=sendButtonStyle(colors,colors.remote);
+  assert.ok(contrastRatio(look.fill,colors.background)>=3,"WCAG 1.4.11: the control stands out from the page");
+  assert.ok(contrastRatio(look.text,look.fill)>=4.5);
+  assert.ok(contrastRatio(look.hover,"#000000")>contrastRatio(look.fill,"#000000"),"hover is brighter on a dark page, not darker");
+  assert.ok(contrastRatio(look.pressed,"#000000")<contrastRatio(look.fill,"#000000"),"press sinks below rest");
+  assert.ok(contrastRatio(look.text,look.hover)>=4.5 && contrastRatio(look.text,look.pressed)>=4.5);
+  assert.ok(contrastRatio(look.ring,look.fill)>=3,"WCAG 2.4.13: the focus ring stands 3:1 off the fill");
+  const dark=sendButtonStyle({...colors,accent_foreground:undefined},"#1f3b70");
+  assert.ok(contrastRatio(dark.text,"#1f3b70")>=4.5);
+  assert.ok(contrastRatio(dark.hover,"#ffffff")<contrastRatio("#1f3b70","#ffffff"),"a dark fill lightens on hover");
+});
+
+test("disabled Send drops the fill, the pointer and the press states", async () => {
+  const f = fixture(); f.app.renderContext=f.context;
+  const colors={remote:"#7ab8f5",accent_foreground:"#000000",raised:"#1a1b1e",border:"#333333",background:"#000000",foreground:"#c4c6cc",muted:"#888888",popover:"#141518"};
+  const button=renderTree(f.app,colors).find(n=>n.extra==="inline-send");
+  assert.equal(button.calls.disabled[0],true);
+  assert.notEqual(button.calls.bg[0],colors.remote);
+  assert.ok(!button.calls.cursor_pointer && !button.calls.hover && !button.calls.active);
+  f.type("draft");
+  const live=renderTree(f.app,colors).find(n=>n.extra==="inline-send");
+  assert.equal(live.calls.disabled[0],false);
+  assert.ok(live.calls.hover && live.calls.active && live.calls.focus);
+});
+
+test("any file type attaches as a chip with an icon, name and size; text alone gets a capped preview", async () => {
+  const f = fixture(); f.app.renderContext=f.context;
+  const requested=[];
+  const request=f.app.request;
+  f.app.request=async (action,target,payload)=>{
+    if (action!=="preview") return request(action,target,payload);
+    requested.push(...payload.attachments);
+    return {attachments:[{path:payload.attachments[0],kind:"text",text:"# Notes\nline",truncated:true}]};
+  };
+  const draft=f.app.session("t1").draft;
+  draft.attachments.push({path:"/p/bundle.zip",name:"bundle.zip",kind:"archive",size:734003200},
+    {path:"/p/notes.md",name:"notes.md",kind:"text",size:5120},{path:"/p/blob.bin",name:"blob.bin",kind:"file",size:12});
+  f.app.loadPreviews(); await wait(); await wait();
+  assert.deepEqual(requested,["/p/notes.md"],"archives and binaries never request a preview");
+  const colors={remote:"#7ab8f5",accent_foreground:"#000000",raised:"#1a1b1e",border:"#333333",background:"#000000",foreground:"#c4c6cc",muted:"#888888",popover:"#141518"};
+  const nodes=renderTree(f.app,colors);
+  const icons=nodes.filter(n=>n.kind==="svg").map(n=>n.extra);
+  assert.deepEqual(icons,["mods/dark-night-input/icons/file-archive.svg","mods/dark-night-input/icons/file-text.svg","mods/dark-night-input/icons/file.svg"]);
+  for (const text of ["bundle.zip","ARCHIVE · 700 MB","notes.md","TEXT · 5 KB","blob.bin","12 B"])
+    assert.ok(nodes.some(n=>n.kids.includes(text)),text);
+  assert.ok(nodes.some(n=>n.kids.includes("# Notes\nline")),"text head shown in the hover card");
+  assert.ok(nodes.some(n=>n.kids.includes("First lines only")));
+  assert.equal(nodes.filter(n=>n.kind==="hover").length,1,"only the text file has a hover card");
+  assert.equal(nodes.filter(n=>n.kind==="image").length,0,"nothing is drawn as an image");
+});
+
+test("file sizes read like Finder and previews are validated per kind", () => {
+  const {formatSize, validPreview} = loadHelpers();
+  assert.deepEqual([0,1023,1024,1536,10*1024,500*1024*1024,3*1024**4].map(formatSize),["0 B","1023 B","1 KB","1.5 KB","10 KB","500 MB","3 TB"]);
+  assert.equal(formatSize(undefined),"");
+  assert.equal(validPreview({path:"/a",kind:"text"},{path:"/a",text:"x".repeat(9000)}),false,"an oversized text preview is refused");
+  assert.equal(validPreview({path:"/a",kind:"text"},{path:"/b",text:"x"}),false);
+  assert.ok(validPreview({path:"/a",kind:"text"},{path:"/a",text:"ok"}));
+  assert.equal(validPreview({path:"/a"},{path:"/a",text:"ok"}),false,"an image needs its thumbnail");
+});
+
+function loadHelpers() {
+  const context=vm.createContext({View:class{}});
+  vm.runInContext(code+"\nglobalThis.helpers={formatSize,validPreview};",context);
+  return context.helpers;
+}
+
+test("soft-wrapped drafts raise the textarea's minimum rows so the footer never clips them", () => {
+  const { wrappedRows } = (() => { const c=vm.createContext({View:class{}}); vm.runInContext(code+"\nglobalThis.h={wrappedRows};",c); return c.h; })();
+  assert.equal(wrappedRows("", 40), 1);
+  assert.equal(wrappedRows("short", 40), 1);
+  assert.equal(wrappedRows("word ".repeat(20).trim(), 40), 3, "100 chars of words at 40 columns");
+  assert.equal(wrappedRows("x".repeat(85), 40), 3, "an unbroken run hard-wraps");
+  assert.equal(wrappedRows("a\nb", 40), 2);
+  assert.equal(wrappedRows("word ".repeat(2000), 40), 4, "capped at the textarea's 4-row maximum");
+  assert.equal(wrappedRows("anything", 0), 1, "unknown width keeps one row");
+  const f = fixture(); f.app.renderContext = f.context;
+  f.app.fieldWidth = 412; f.app.cellWidth = 8; f.app.rowHeight = 20.5;
+  const colors = { remote: "#7ab8f5", background: "#000000", foreground: "#c4c6cc", muted: "#888888", border: "#333333", popover: "#111111", raised: "#222222" };
+  const minHeight = () => renderTree(f.app, colors).find(n => n.calls.id?.[0] === "inline-field-size").calls.min_h[0];
+  f.type("word ".repeat(30).trim());
+  assert.equal(f.app.minRows, 3);
+  assert.equal(minHeight(), 63, "three 21px rows, applied at layout time");
+  f.type("short");
+  assert.equal(minHeight(), 21);
+});
+
+test("Escape keeps the menu closed through a background catalog refresh", async () => {
+  const f=fixture();
+  await f.app.index.start();
+  f.app.fieldFocused=true;
+  f.type("please /verify");
+  assert.equal(f.app.items.length,1);
+  f.app.keyActions().dismiss();
+  assert.equal(f.app.items.length,0);
+  await f.app.index.refresh();
+  assert.equal(f.app.items.length,0,"a skills-folder change does not undo Escape");
+  f.type("please /verif");
+  assert.equal(f.app.items.length,1,"typing again reopens it");
+  await f.app.index.refresh();
+  assert.equal(f.app.items.length,1,"an open menu stays open and re-ranks");
+});
+
+test("a 'preparing' Send now notice clears once that delivery is confirmed", async () => {
+  const f=fixture(), request=f.app.request;
+  f.app.request=(action,target,payload)=>action==="release"?Promise.resolve({released:false}):request(action,target,payload);
+  f.type("first"); f.app.sendButton(); await wait();
+  f.app.sendButton(); await wait(); await wait();
+  assert.match(f.app.session("t1").message,/preparing/);
+  f.sends[0].res({sent:true}); await wait();
+  assert.equal(f.app.session("t1").message,"");
 });

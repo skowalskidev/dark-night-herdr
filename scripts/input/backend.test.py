@@ -39,9 +39,17 @@ elif action == 'put':
 elif action == 'send':
     print('{"turn":1}')
 elif action == 'keys':
+    taken = os.environ.get('HC_TAKEN_AFTER')
+    if taken:
+        presses = Path(os.environ['HC_LOG']).with_name('presses')
+        count = int(presses.read_text()) + 1 if presses.exists() else 1
+        presses.write_text(str(count))
     print('{"turn":1}')
 elif action == 'read':
-    print(json.dumps(dict(complete=True,how='screen',text=os.environ.get('HC_READ_TEXT','────\\n❯\\n────'))))
+    presses = Path(os.environ['HC_LOG']).with_name('presses')
+    taken = os.environ.get('HC_TAKEN_AFTER')
+    done = taken and presses.exists() and int(presses.read_text()) >= int(taken)
+    print(json.dumps(dict(complete=True,how='screen',text='────\\n❯\\n────' if done else os.environ.get('HC_READ_TEXT','────\\n❯\\n────'))))
 elif action == 'attach':
     sys.stdout.write(os.environ.get('HC_PAINT',''))
 elif action == 'connect':
@@ -273,7 +281,8 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
         self.assertTrue(self.call("send", data=payload)["sent"])
         self.env.update(HC_FOREGROUND="zsh", HC_ARGV=json.dumps(["zsh", launcher]))
         self.call("send", data=payload, fail=True)
-        self.assertEqual([c[0] for c in self.calls()], ["get","send","get"])
+        # A Claude send reads the input box once; an empty box presses nothing.
+        self.assertEqual([c[0] for c in self.calls()], ["get","send","read","get"])
 
     def test_paste_and_submit_indented_multiline_text(self):
         text = "if ok:\r\n\tfirst()\r\tsecond()"
@@ -320,7 +329,7 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
             self.assertFalse(self.call("release",data=dict(session="t1",delivery=delivery))["released"])
             self.assertFalse((self.home/".local/state/dark-night-herdr/input/t1"/("delivery-"+delivery)).exists())
 
-    def protocol(self, *, text="────\n❯\n────", timeout=1, malformed="normal", cancel_message="send cancelled before typing", race=False, wait_all=False):
+    def protocol(self, *, text="────\n❯\n────", status="idle", timeout=1, malformed="normal", cancel_message="send cancelled before typing", race=False, wait_all=False):
         import importlib.util
         import inspect
         import time
@@ -329,7 +338,7 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
         backend = importlib.util.module_from_spec(spec); spec.loader.exec_module(backend)
         folder = self.home / "delivery"; folder.mkdir(exist_ok=True)
         env = dict(self.env, HC_WAIT="1", HC_APP="claude-code", HC_FOREGROUND="claude",
-                   HC_READ_TEXT=text, HC_CANCEL_MESSAGE=cancel_message)
+                   HC_READ_TEXT=text, HC_CANCEL_MESSAGE=cancel_message, HC_STATUS=status)
         if race: env["HC_RACE"]="1"
         if wait_all: env["HC_WAIT_ALL"]="1"
         env["HC_CANCEL_DELAY"]=".05"
@@ -345,16 +354,71 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
                     return backend.send_message(str(self.hc), "t1", "once", folder)
             return backend.send_message(str(self.hc), "t1", "once", folder)
 
-    def test_force_clears_whole_input_and_refuses_remaining_multiline_text(self):
+    def test_force_stashes_whole_input_without_arrows_and_refuses_remaining_text(self):
         (self.home / "delivery").mkdir(); (self.home / "delivery/force").touch()
         with self.assertRaisesRegex(ValueError,"unconfirmed"):
             self.protocol(text="────\n❯ first line\n  remaining suffix\n────", cancel_message="send cancelled before typing")
         calls=self.calls()
         self.assertEqual(sum(c[0]=="send" for c in calls),1)
         keys=next(c[4:] for c in calls if c[0]=="keys")
-        self.assertEqual(keys,["ctrl+e","down","down","ctrl+e"]+["ctrl+u"]*6)
-        self.assertNotIn("ctrl+c",keys)
+        # Down from the last row selects Claude's background-task footer; Ctrl+S stashes any length.
+        self.assertEqual(keys,["ctrl+s","ctrl+u"])
+        self.assertFalse({"ctrl+c","esc","down","up"} & set(keys))
         self.assertTrue(any(c[0]=="read" for c in calls))
+
+    def test_force_sends_now_while_claude_works_but_never_into_a_dialog(self):
+        (self.home / "delivery").mkdir(); (self.home / "delivery/force").touch()
+        self.protocol(status="working")
+        self.assertEqual(sum(c[0]=="send" for c in self.calls()),2)
+        start=len(self.calls())
+        with self.assertRaises(ValueError):
+            self.protocol(status="blocked")
+        self.assertFalse(any(c[0]=="keys" for c in self.calls()[start:]))
+
+    def backend(self):
+        import importlib.util
+        spec=importlib.util.spec_from_file_location("held_backend",ADAPTER)
+        module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+        return module
+
+    def test_held_draft_matches_only_this_unsent_submission(self):
+        held=self.backend().held_draft
+        screen=lambda box,below="": dict(complete=True,how="screen",text="out\n────\n"+box+"\n────\n"+below)
+        draft="Look, after my branches are merged, they stay. "
+        self.assertTrue(held(screen("❯\u00a0[Image #171]Look, after my branches are\n  merged, they stay."),draft))
+        self.assertIsNone(held(screen("❯ [Image #3]Look, after my branches are merged, they stay.","  Pasting…"),draft))
+        self.assertTrue(held(screen("❯ [Pasted text #2 +40 lines][Image #4]"),"long\n"*40))
+        for box in ("❯\u00a0","❯ Press up to edit queued messages","❯ humanLook, after my branches are merged, they stay.",
+                    "❯ [Image #3]"):
+            with self.subTest(box=box): self.assertFalse(held(screen(box),draft))
+        self.assertFalse(held(dict(complete=True,how="screen",text="no input box"),draft))
+
+    def test_claude_send_repeats_enter_only_while_its_own_text_is_held(self):
+        self.env.update(HC_APP="claude-code",HC_FOREGROUND="claude")
+        # Image attach, hooks or compaction swallowed the first Enter, then the second.
+        for box,taken,expected in (("❯ [Image #9]see this","2",2),("❯ ","1",0),("❯ someone else's draft","1",0)):
+            (self.home/"presses").unlink(missing_ok=True)
+            start=len(self.calls())
+            self.env.update(HC_READ_TEXT="────\n"+box+"\n────",HC_TAKEN_AFTER=taken)
+            with self.subTest(box=box):
+                result=self.call("send",data=dict(target="t1",session="t1",text="see this"))
+                self.assertEqual(result,{"sent":True})
+                keys=[c for c in self.calls()[start:] if c[0]=="keys"]
+                self.assertEqual([c[-1] for c in keys],["enter"]*expected)
+        self.env.update(HC_APP="codex",HC_FOREGROUND="codex",HC_READ_TEXT="────\n❯ see this\n────")
+        start=len(self.calls())
+        self.call("send",data=dict(target="t1",session="t1",text="see this"))
+        self.assertFalse(any(c[0] in {"keys","read"} for c in self.calls()[start:]))
+
+    def test_held_enter_is_bounded_and_reports_text_still_held(self):
+        from unittest.mock import patch
+        backend=self.backend()
+        with patch.dict(os.environ,dict(self.env,HC_READ_TEXT="────\n❯ [Image #9]see this\n────")):
+            self.assertFalse(backend.press_held_enter(str(self.hc),"t1","see this",settle=.05,limit=6,presses=3))
+        self.assertEqual(sum(c[0]=="keys" for c in self.calls()),3)
+        with patch.dict(os.environ,dict(self.env,HC_READ_TEXT="────\n❯ [Image #9]see this\n────\n  Pasting…")):
+            self.assertFalse(backend.press_held_enter(str(self.hc),"t1","see this",settle=.05,limit=.5))
+        self.assertEqual(sum(c[0]=="keys" for c in self.calls()),3)
 
     def test_timeout_requests_cancel_and_waits_for_acknowledgement(self):
         with self.assertRaisesRegex(ValueError,"cancelled before typing"):
@@ -522,6 +586,86 @@ print(json.dumps(dict(attachments=[dict(path=str(p),name=p.name)])))
         result = self.call("paste","--session","t7")
         self.assertTrue(Path(result["attachments"][0]["path"]).exists())
         self.assertFalse(self.calls())
+
+    def test_any_file_attaches_as_a_chip_without_parsing_it(self):
+        import time, zipfile
+        archive = self.home / "bundle.zip"
+        with zipfile.ZipFile(archive, "w") as z:
+            for n in range(2000):
+                z.writestr(f"dir{n % 50}/file{n}.txt", "x" * 1000)
+        text = self.home / "notes.md"
+        text.write_text("# Title\n\tindented\x1b[31m\u202e\n" + "é" * 3000 + "\n" + "line\n" * 5000)
+        binary = self.home / "blob.bin"
+        binary.write_bytes(bytes(range(256)) * 64)
+        pdf = self.home / "doc.pdf"
+        pdf.write_bytes(b"%PDF-1.7\n" + b"0" * 100)
+        big = self.home / "huge.log"
+        with big.open("wb") as f:
+            f.truncate(500 * 1024 * 1024)
+            f.seek(0); f.write(b"start of a huge log\n")
+        started = time.monotonic()
+        items = self.call("attach", data=dict(session="t1", attachments=[str(p) for p in (archive, text, binary, pdf, big, self.src)]))["attachments"]
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertEqual([i["kind"] for i in items], ["archive", "text", "file", "pdf", "file", "image"])
+        self.assertEqual([i["name"] for i in items], ["bundle.zip", "notes.md", "blob.bin", "doc.pdf", "huge.log", "pasted image.png"])
+        self.assertEqual(items[4]["size"], 500 * 1024 * 1024)
+        self.assertEqual(items[0]["size"], archive.stat().st_size)
+        for item in items:
+            self.assertEqual(stat.S_IMODE(Path(item["path"]).stat().st_mode), 0o600)
+        helper = self.home / "thumb-helper"
+        helper.write_text("#!/usr/bin/env python3\nimport sys\nsys.exit('a non-image must never reach the image helper')\n")
+        helper.chmod(0o700)
+        self.env["HERDR_CLIPBOARD"] = str(helper)
+        self.env["HERDR_APP_HOME"] = str(self.home / "profile")
+        started = time.monotonic()
+        previews = self.call("preview", data=dict(session="t1", attachments=[i["path"] for i in items[:5]]))["attachments"]
+        self.assertLess(time.monotonic() - started, 5)
+        zipped, notes, blob, document, huge = previews
+        self.assertNotIn("text", zipped)
+        self.assertNotIn("text", blob)
+        self.assertNotIn("text", document)
+        self.assertTrue(notes["truncated"])
+        self.assertTrue(notes["text"].startswith("# Title\n    indented[31m\n"))
+        self.assertLessEqual(len(notes["text"].encode()), 4096)
+        self.assertLessEqual(max(len(line) for line in notes["text"].split("\n")), 200)
+        self.assertNotIn("\x1b", notes["text"])
+        self.assertEqual(huge["kind"], "file", "NUL bytes after the header make it binary")
+        self.assertFalse(self.calls())
+
+    def test_text_preview_reads_only_the_first_4kb(self):
+        big = self.home / "big.txt"
+        with big.open("w") as f:
+            for n in range(200000):
+                f.write(f"row {n}\n")
+        item, = self.call("attach", data=dict(session="t1", attachments=[str(big)]))["attachments"]
+        self.assertEqual(item["kind"], "text")
+        self.env["HERDR_CLIPBOARD"] = "/usr/bin/true"
+        self.env["HERDR_APP_HOME"] = str(self.home / "profile")
+        preview, = self.call("preview", data=dict(session="t1", attachments=[item["path"]]))["attachments"]
+        self.assertEqual(preview["text"].split("\n")[:2], ["row 0", "row 1"])
+        self.assertEqual(len(preview["text"].split("\n")), 12)
+        self.assertTrue(preview["truncated"])
+
+    def test_folders_and_links_are_refused_with_a_readable_reason(self):
+        folder = self.home / "folder"
+        folder.mkdir()
+        link = self.home / "link.png"
+        link.symlink_to(self.src)
+        for path in (folder, link, self.home / "missing.zip"):
+            failure = self.call("attach", data=dict(session="t1", attachments=[str(path)]), fail=True)
+            self.assertEqual(failure["error"], "Choose a file, not a folder or link.")
+
+    def test_pasted_files_copy_like_a_drop(self):
+        archive = self.home / "copied in finder.zip"
+        archive.write_bytes(b"PK\x03\x04" + b"\0" * 64)
+        helper = self.home / "clipboard"
+        helper.write_text("#!/usr/bin/env python3\nimport json\nprint(json.dumps(dict(files=[%r])))\n" % str(archive))
+        helper.chmod(0o700)
+        self.env["HERDR_CLIPBOARD"] = str(helper)
+        item, = self.call("paste", "--session", "t7")["attachments"]
+        self.assertEqual((item["name"], item["kind"], item["size"]), ("copied in finder.zip", "archive", 68))
+        self.assertNotEqual(item["path"], str(archive))
+        self.assertTrue(archive.exists())
 
 
 if __name__ == "__main__":

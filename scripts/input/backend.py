@@ -190,16 +190,55 @@ def session_dir(home, session):
     return private_dir(base / session.replace("/", "%2F"))
 
 
-def image_file(path):
-    if not path.is_file() or path.is_symlink():
-        raise ValueError("Choose a regular image file.")
+# Drawn as text in the preview: keep tabs and newlines, drop every other control character.
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+IMAGE_MAGIC = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"II*\0", b"MM\0*", b"BM")
+HEIF_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1", b"avif", b"avis"}
+ARCHIVE_MAGIC = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08", b"\x1f\x8b", b"7z\xbc\xaf\x27\x1c",
+                 b"Rar!\x1a\x07", b"BZh", b"\xfd7zXZ\x00", b"(\xb5/\xfd")
+# A text preview reads at most this many bytes from the start of the file; nothing
+# else in an attachment is ever read, decoded or walked (archives stay opaque).
+TEXT_PREVIEW_BYTES = 4096
+TEXT_PREVIEW_LINES = 12
+TEXT_PREVIEW_COLUMNS = 200
+
+
+def regular_file(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Choose a file, not a folder or link.")
+
+
+def file_kind(path):
+    """Classify by the first bytes only: image, pdf, archive, text or file."""
     with path.open("rb") as f:
-        h = f.read(32)
-    if not (h.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a",
-                          b"II*\0", b"MM\0*", b"BM")) or h[:4] == b"RIFF" and h[8:12] == b"WEBP"
-            or h[4:8] == b"ftyp" and h[8:12] in
-            {b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1", b"avif", b"avis"}):
-        raise ValueError("Unrecognized image format.")
+        head = f.read(TEXT_PREVIEW_BYTES)
+    if head.startswith(IMAGE_MAGIC) or head[:4] == b"RIFF" and head[8:12] == b"WEBP" or \
+            head[4:8] == b"ftyp" and head[8:12] in HEIF_BRANDS:
+        return "image"
+    if head.startswith(b"%PDF-"):
+        return "pdf"
+    if head.startswith(ARCHIVE_MAGIC) or head[257:262] == b"ustar":
+        return "archive"
+    if b"\0" in head:
+        return "file"
+    try:
+        head.decode("utf-8")
+    except UnicodeDecodeError as error:
+        # A multi-byte character cut by the read limit is still text.
+        if error.start < len(head) - 3:
+            return "file"
+    return "text"
+
+
+def text_preview(path):
+    """At most TEXT_PREVIEW_BYTES from the start, decoded leniently, line and column capped."""
+    with path.open("rb") as f:
+        head = f.read(TEXT_PREVIEW_BYTES)
+    lines = head.decode("utf-8", "replace").replace("\r\n", "\n").split("\n")
+    shown = [CONTROL.sub("", line.replace("\t", "    "))[:TEXT_PREVIEW_COLUMNS] for line in lines[:TEXT_PREVIEW_LINES]]
+    truncated = path.stat().st_size > len(head) or len(lines) > TEXT_PREVIEW_LINES or \
+        any(len(line) > TEXT_PREVIEW_COLUMNS for line in lines)
+    return {"text": "\n".join(shown).rstrip(), "truncated": truncated}
 
 
 def owned(base, value):
@@ -207,13 +246,24 @@ def owned(base, value):
     path = Path(safe_text(raw))
     if not path.is_absolute() or not path.resolve().is_relative_to(base.resolve()) or path.is_symlink():
         raise ValueError("Attachment belongs to another session.")
-    image_file(path)
-    if path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077:
+    regular_file(path)
+    info = path.stat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError("Attachment must be private.")
     name = safe_text(value.get("name", path.name) if isinstance(value, dict) else path.name)
     if not name or name != Path(name).name:
         raise ValueError("Invalid attachment name.")
-    return {"name": name, "path": str(path.resolve())}
+    return {"name": name, "path": str(path.resolve()), "kind": file_kind(path), "size": info.st_size}
+
+
+def copy_file(source, dest):
+    """APFS clone first (instant, no extra space for a 500 MB file), else a streamed copy."""
+    if sys.platform == "darwin" and subprocess.run(["/bin/cp", "-c", "--", str(source), str(dest)],
+                                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        return
+    dest.unlink(missing_ok=True)
+    with source.open("rb") as src, dest.open("xb") as out:
+        shutil.copyfileobj(src, out, 1024 * 1024)
 
 
 def attach(base, values):
@@ -222,10 +272,9 @@ def attach(base, values):
     try:
         for value in values:
             source = Path(safe_text(value))
-            image_file(source)
+            regular_file(source)
             dest = Path(tempfile.mkdtemp(dir=folder)) / source.name
-            with source.open("rb") as src, dest.open("xb") as out:
-                shutil.copyfileobj(src, out)
+            copy_file(source, dest)
             dest.chmod(0o600)
             result.append(owned(base, str(dest)))
         return {"attachments": result}
@@ -247,6 +296,11 @@ def preview(base, values, helper, home):
             raise ValueError("Unsafe preview asset directory.")
     folder = private_dir(private_dir(data / "dark-night-previews") / base.name)
     for image in images:
+        if image["kind"] == "text":
+            image.update(text_preview(Path(image["path"])))
+            continue
+        if image["kind"] != "image":
+            continue
         raw = command_json([helper, "--thumbnail", image["path"], "--destination", str(folder)],
                            "Could not preview this image.", clipboard=True)
         item, = raw["attachments"]
@@ -540,17 +594,17 @@ def send_message(hc, target, payload, folder, *, timeout=90, cancel_timeout=2, f
                     status = terminal.get("status")
                     if not isinstance(status, dict):
                         raise ValueError(UNCONFIRMED)
-                    if status.get("app") != "claude-code" or status.get("state") not in {"idle", "done"}:
-                        raise ValueError("Delivery unconfirmed. Clear the idle Claude terminal draft before resending.")
+                    # A working Claude still edits its input box; only a dialog (blocked) is refused.
+                    if status.get("app") != "claude-code" or status.get("state") not in {"idle", "done", "working"}:
+                        raise ValueError("Delivery unconfirmed. Clear the Claude terminal draft before resending.")
                     before = command_json([hc, "read", "--json", target], UNCONFIRMED)
-                    rows = prompt_rows(before)
-                    if rows is None or len(rows) > 32:
+                    if prompt_rows(before) is None:
                         raise ValueError("Delivery unconfirmed. Clear the terminal draft manually before resending.")
-                    # Down walks to the final visual row; Ctrl+E covers its suffix.
-                    # Repeated Ctrl+U deletes across logical lines. No interrupt key
-                    # can fire if the program starts working while keys wait.
-                    clear = (["ctrl+u"] if empty_prompt(hc, target, before) else
-                             ["ctrl+e"] + ["down"] * len(rows) + ["ctrl+e"] + ["ctrl+u"] * (2 * len(rows) + 2))
+                    # Ctrl+S stashes the whole draft (any length, restorable with Ctrl+S) without
+                    # arrow keys: Down from the last row selects Claude's background-task footer
+                    # and later keys stop editing the input. Ctrl+U then ends hc's draft count.
+                    # No interrupt key can fire if the program starts working while keys wait.
+                    clear = ["ctrl+u"] if empty_prompt(hc, target, before) else ["ctrl+s", "ctrl+u"]
                     identifier, forced = 2, True
                     deadline = time.monotonic() + force_timeout
                     phase("Send now is clearing the terminal draft.")
@@ -583,6 +637,50 @@ def send_message(hc, target, payload, folder, *, timeout=90, cancel_timeout=2, f
         child.stdout.close()
 
 
+PLACEHOLDER = re.compile(r"\[(?:Image #\d+|Pasted text #\d+[^\]]*)\]")
+
+
+def held_draft(screen, draft):
+    """True when Claude's input box still shows exactly this submission unsent; None while pasting."""
+    rows = prompt_rows(screen)
+    if not rows:
+        return False
+    lines = screen["text"].splitlines()
+    rules = [i for i, row in enumerate(lines) if re.fullmatch(r"─{4,}", row)]
+    if any("Pasting…" in row for row in lines[rules[-1] + 1:]):
+        return None
+    shown = " ".join(rows)[1:]
+    text = re.sub(r"\s+", "", PLACEHOLDER.sub("", shown))
+    if not shown.strip():
+        return False
+    # Claude collapses a long paste into a placeholder. hc's draft gate typed into an
+    # empty input, so a box holding only placeholders is this submission.
+    return text == re.sub(r"\s+", "", draft) or (not text and "[Pasted text #" in shown)
+
+
+def press_held_enter(hc, target, draft, *, settle=1.0, limit=60.0, presses=5):
+    """Claude Code can drop the Enter that follows a paste while it attaches an image, runs
+    hooks or compacts. Press Enter again, at most `presses` times, only while the input box has
+    shown exactly this text for `settle` seconds. False means the text is still held."""
+    deadline, since = time.monotonic() + limit, None
+    try:
+        while time.monotonic() < deadline:
+            held = held_draft(command_json([hc, "read", "--json", target], UNCONFIRMED), draft)
+            if held is False:
+                return True
+            if held is None:
+                since = None
+            elif since is None:
+                since = time.monotonic()
+            elif presses and time.monotonic() - since >= settle:
+                command_json([hc, "keys", "--json", target, "enter"], UNCONFIRMED)
+                presses, since = presses - 1, None
+            time.sleep(.1)
+    except ValueError:
+        return True
+    return False
+
+
 def submit(base, target, session, draft, items, delivery):
     folder = delivery_folder(base, delivery)
     folder.mkdir(mode=0o700)
@@ -604,20 +702,22 @@ def submit_entry(base, target, session, draft, items, folder):
     if not draft.strip() and not attachments:
         raise ValueError("The draft is empty.")
     hc = os.environ.get("HERDR_HC", "hc")
-    check_target(hc, target)
+    claude = check_target(hc, target)["status"].get("app") == "claude-code"
     paths = []
     for attachment in attachments:
         path = attachment["path"]
         if "/" in target:
-            result = command_json([hc, "put", "--json", target, path], "Image transfer failed.")
+            result = command_json([hc, "put", "--json", target, path], "File transfer failed.")
             path = safe_text(result.get("path"))
             if not path or result.get("bytes") != Path(attachment["path"]).stat().st_size:
-                raise ValueError("Incomplete image transfer.")
+                raise ValueError("Incomplete file transfer.")
         paths.append(path)
     if paths:
         check_target(hc, target)
     payload = "\n".join(([draft] if draft else []) + paths)
     send_message(hc, target, payload, folder)
+    held = claude and not press_held_enter(hc, target, draft)
+    warning = "Claude has not taken this message yet. Check its input before sending more." if held else None
     try:
         with (base / "history.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -629,8 +729,8 @@ def submit_entry(base, target, session, draft, items, folder):
                 os.fsync(f.fileno())
             os.replace(f.name, base / "history.json")
     except (OSError, ValueError, AttributeError):
-        return {"sent": True, "warning": "Sent, but history could not be saved."}
-    return {"sent": True}
+        return {"sent": True, "warning": warning or "Sent, but history could not be saved."}
+    return {"sent": True, "warning": warning} if warning else {"sent": True}
 
 
 def main():
@@ -711,6 +811,11 @@ def main():
                 result["text"] = safe_text(raw["text"], multiline=True)
             if not result["attachments"]:
                 shutil.rmtree(folder)
+            files = raw.get("files") or []
+            if not isinstance(files, list):
+                raise ValueError("Invalid clipboard files.")
+            if files:
+                result["attachments"] += attach(base, files)["attachments"]
             return result
         except Exception:
             shutil.rmtree(folder)
