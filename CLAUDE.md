@@ -14,7 +14,12 @@ DO merge a finished, tested change to `main` and deploy it to the live Herdr ins
    python3 scripts/settings.test.py
    ```
 
-2. Push the branch, open a PR to `main` and merge it with `gh pr merge <n> --merge --delete-branch` (merge, never rebase or force-push; agents may not push `main` directly).
+2. Push the branch and open a PR to `main` (agents never push `main` directly, never force-push). Scan the head, then squash-merge it pinned to that head:
+
+   ```sh
+   python3 ~/.agents/bin/public_repo_scan.py --repo skowalskidev/dark-night-herdr --pr <n>
+   gh pr merge <n> -R github.com/skowalskidev/dark-night-herdr --match-head-commit <head sha> --squash
+   ```
 3. `git switch main && git pull --ff-only`, then install from `main`'s head and confirm no errors:
 
    ```sh
