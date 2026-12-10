@@ -9,9 +9,9 @@
 //     system's, but a window in the background is not repainted, so its content is stale. The output takes
 //     the corners' transparency and the buttons' places from window.png, the content from frame.png, and
 //     colours the buttons as macOS does for the window in front (close, minimise, zoom).
-//   window paste <pasteboard> <file.png>... | window paste <pasteboard> --text <text>
-//     Fill a named pasteboard (never the general one) with images or text, for the message field's
-//     helper to read as a paste.
+//   window paste <pasteboard> <file>... | window paste <pasteboard> --text <text>
+//     Fill a named pasteboard (never the general one) with images (.png), other files or text, for the
+//     message field's helper to read as a paste.
 //   window colours <png> <x> <y> <w> <h>   distinct colours (4 bits a channel) in that rectangle, in pixels:
 //                                          an image shows many, an empty placeholder few
 import AppKit
@@ -109,11 +109,19 @@ case (_, "paste") where a.count >= 4:
     if a[3] == "--text" {
         guard a.count == 5, board.setString(a[4], forType: .string) else { fail("cannot write the text") }
     } else {
+        // A .png goes in as image bytes, any other file as its file URL (a copied file in Finder).
         let items = a.dropFirst(3).map { path -> NSPasteboardItem in
-            guard let data = FileManager.default.contents(atPath: path) else { fail("cannot read \(path)") }
-            let item = NSPasteboardItem(); item.setData(data, forType: .png); return item
+            let item = NSPasteboardItem()
+            if path.lowercased().hasSuffix(".png") {
+                guard let data = FileManager.default.contents(atPath: path) else { fail("cannot read \(path)") }
+                item.setData(data, forType: .png)
+            } else {
+                guard FileManager.default.isReadableFile(atPath: path) else { fail("cannot read \(path)") }
+                item.setString(URL(fileURLWithPath: path).absoluteString, forType: .fileURL)
+            }
+            return item
         }
-        guard board.writeObjects(items) else { fail("cannot write the images") }
+        guard board.writeObjects(items) else { fail("cannot write the files") }
     }
 case (7, "colours"):
     let img = load(a[2]), r = a[3...6].compactMap { Int($0) }
@@ -125,5 +133,5 @@ case (7, "colours"):
     }}
     print(seen.count)
 default:
-    fail("usage: window id <pid> | window count <png> <r,g,b> | window frame <frame.png> <window.png> <out.png> | window paste <pasteboard> <png>... | window paste <pasteboard> --text <text> | window colours <png> <x> <y> <w> <h>")
+    fail("usage: window id <pid> | window count <png> <r,g,b> | window frame <frame.png> <window.png> <out.png> | window paste <pasteboard> <file>... | window paste <pasteboard> --text <text> | window colours <png> <x> <y> <w> <h>")
 }
