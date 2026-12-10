@@ -14,8 +14,8 @@ DO merge a finished, tested change to `main` and deploy it to the live Herdr ins
    python3 scripts/settings.test.py
    ```
 
-2. Push the branch, then land it on `main`: fast-forward when `main` is an ancestor, else `git merge` (merge, never rebase or force-push). Open a PR only if `main` gains CI or branch protection.
-3. Push `main`, then install from `main`'s head and confirm no errors:
+2. Push the branch, open a PR to `main` and merge it with `gh pr merge <n> --merge --delete-branch` (merge, never rebase or force-push; agents may not push `main` directly).
+3. `git switch main && git pull --ff-only`, then install from `main`'s head and confirm no errors:
 
    ```sh
    bash scripts/install.sh && bash scripts/install.sh --check
@@ -23,6 +23,6 @@ DO merge a finished, tested change to `main` and deploy it to the live Herdr ins
    ```
 
    Expect `dark-night: done`, exit 0 and `"errors": []`.
-4. Delete the merged local and remote branch.
+4. Delete the merged local branch.
 
 DO update this file in the same change whenever Simon asks for a change to how Herdr behaves or how this repo ships.
