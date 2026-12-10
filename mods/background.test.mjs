@@ -250,11 +250,11 @@ test("stale alerts fire once per task, only past an hour of staleness", () => {
 });
 
 test("a worker's name gives a PR number only with a pr or # prefix", () => {
-  assert.equal(prNumberIn("pr-1923-ship"), 1923);
-  assert.equal(prNumberIn("pr1743"), 1743);
-  assert.equal(prNumberIn("PR #1966 follow-up"), 1966);
-  assert.equal(prNumberIn("fix-1931c"), null);
-  assert.equal(prNumberIn("poi-2446-live-timing"), null);
+  assert.equal(prNumberIn("pr-123-ship"), 123);
+  assert.equal(prNumberIn("pr47"), 47);
+  assert.equal(prNumberIn("PR #66 follow-up"), 66);
+  assert.equal(prNumberIn("fix-42c"), null);
+  assert.equal(prNumberIn("poi-77-live-timing"), null);
   assert.equal(prNumberIn("express-2"), null);
   assert.equal(prNumberIn(null), null);
 });
@@ -262,11 +262,11 @@ test("a worker's name gives a PR number only with a pr or # prefix", () => {
 test("gh query: the branch's PR first, the name's PR on a default branch, none without a folder", () => {
   const j = ["--json", "number,state,url,isDraft"];
   assert.deepEqual(prQuery({ cwd: "/r", branch: "feat/x", name: "pr-12" }), { key: "/r\u0000b:feat/x", cwd: "/r", args: ["pr", "list", "--head", "feat/x", "--state", "all", ...j, "--limit", "5"] });
-  assert.deepEqual(prQuery({ cwd: "/r", branch: "main", name: "pr-1923-ship" }), { key: "/r\u0000#1923", cwd: "/r", args: ["pr", "view", "1923", ...j] });
+  assert.deepEqual(prQuery({ cwd: "/r", branch: "main", name: "pr-123-ship" }), { key: "/r\u0000#123", cwd: "/r", args: ["pr", "view", "123", ...j] });
   assert.equal(prQuery({ cwd: "/r", branch: "main", name: "ios-home-bugs" }), null);
   assert.equal(prQuery({ cwd: null, branch: "feat/x", name: "pr-1" }), null);
-  assert.deepEqual(pickPr(JSON.stringify({ number: 1923, state: "MERGED", url: "https://github.com/o/r/pull/1923", isDraft: false })),
-    { number: 1923, url: "https://github.com/o/r/pull/1923", state: "merged" }, "gh pr view answers one object");
+  assert.deepEqual(pickPr(JSON.stringify({ number: 123, state: "MERGED", url: "https://github.com/o/r/pull/123", isDraft: false })),
+    { number: 123, url: "https://github.com/o/r/pull/123", state: "merged" }, "gh pr view answers one object");
 });
 
 test("stop on real processes: SIGTERM reaches the task's group and nothing else", async () => {

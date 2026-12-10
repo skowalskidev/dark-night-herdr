@@ -253,7 +253,7 @@ export function dueStaleAlerts(work, sent, now) {
 // The branch a worker's PR lives on; none for a default branch or a detached head.
 export const prBranch = (branch) => (branch && !/^(?:main|master|HEAD)$/.test(branch) ? branch : null);
 
-// A PR number a worker's name gives ("pr-1923-ship", "pr1743", "#1966"), else null.
+// A PR number a worker's name gives ("pr-123-ship", "pr47", "#66"), else null.
 export function prNumberIn(name) {
   const m = /(?:^|[^a-z0-9])(?:pr[-_ ]?#?|#)(\d{1,6})(?!\d)/i.exec(name ?? "");
   return m ? +m[1] : null;
