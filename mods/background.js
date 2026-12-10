@@ -103,22 +103,79 @@ export function recordTitle(id, title) {
   return !t || COMMAND.test(t) ? "Shell task" : t;
 }
 
+// `lsof -F pn <files>` → Map(path → [pid]) for the record files some process still holds open. A background
+// shell keeps its output file open until it exits, so a shell file nobody holds belongs to a finished task.
+// Only pids and the given file names are read.
+export function parseHolders(text) {
+  const out = new Map();
+  let pid = null;
+  for (const line of (text ?? "").split("\n")) {
+    if (line.startsWith("p")) pid = +line.slice(1);
+    else if (line.startsWith("n") && pid) {
+      const path = line.slice(1);
+      if (!out.has(path)) out.set(path, []);
+      if (!out.get(path).includes(pid)) out.get(path).push(pid);
+    }
+  }
+  return out;
+}
+
+// Wait beacons (~/.local/state/herdr/waits/<pid>.json, one JSON object per line, written by a process that
+// waits on purpose: a queue, a lease, a CI run) → Map(pid → beacon) of the live ones: the pid still runs and
+// the last beat is newer than two intervals plus a minute. Same idea as systemd's WATCHDOG=1 keep-alive and
+// Sidekiq's heartbeat with a 60 s expiry: a quiet process that keeps beating is waiting, not stuck.
+export function parseWaits(text, now, procs) {
+  const running = new Set((procs ?? []).map((p) => p.pid));
+  const out = new Map();
+  for (const line of (text ?? "").split("\n")) {
+    let w;
+    try { w = JSON.parse(line); } catch { continue; }
+    if (!w || typeof w !== "object" || !Number.isInteger(w.pid) || !running.has(w.pid)) continue;
+    const every = Number.isFinite(w.every) && w.every > 0 ? w.every : 60;
+    if (!Number.isFinite(w.beat) || now - w.beat * 1000 > (2 * every + 60) * 1000) continue;
+    const label = (v) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+    out.set(w.pid, { what: label(w.what), reason: label(w.reason), since: Number.isFinite(w.since) ? w.since * 1000 : null });
+  }
+  return out;
+}
+
+// The live wait beacon inside a record's processes (the holders of its file and everything under them).
+function waitOf(holders, procs, waits) {
+  if (!holders?.length || !waits?.size) return null;
+  for (const pid of holders) {
+    if (waits.has(pid)) return waits.get(pid);
+    for (const p of descendants(procs ?? [], pid)) if (waits.has(p.pid)) return waits.get(p.pid);
+  }
+  return null;
+}
+
 // The records `hc get` reports for a terminal → rows: subagents first, then shells, oldest first.
-// stale: still "working" with no new transcript or output line for STALE_MS.
-export function backgroundItems(records, times, now, where) {
+// phase: "finished" (no longer working, or a shell whose output file no process holds: it exited),
+// "queued" (a live wait beacon in its processes says why it waits), "stale" (working, no beacon and no new
+// transcript or output line for STALE_MS), else "working". `seen` = { holders, procs, waits }; without
+// holders (lsof failed) a shell is never called finished.
+export function backgroundItems(records, times, now, where, seen = {}) {
   const items = [];
   for (const [id, r] of Object.entries(records ?? {})) {
     if (!/^[ab][a-z0-9]+$/.test(id)) continue;
-    const time = where ? times.get(recordFile(id, where)) : undefined;
-    const working = r?.state === "working";
+    const file = where ? recordFile(id, where) : null;
+    const time = file ? times.get(file) : undefined;
+    const kind = id.startsWith("a") ? "agent" : "shell";
+    const holders = file && seen.holders ? seen.holders.get(file) ?? [] : null;
+    const exited = kind === "shell" && holders !== null && time !== undefined && holders.length === 0;
+    const working = r?.state === "working" && !exited;
+    const wait = working ? waitOf(holders, seen.procs, seen.waits) : null;
+    const stale = Boolean(working && !wait && time && now - time.changed > STALE_MS);
     items.push({
       id,
-      kind: id.startsWith("a") ? "agent" : "shell",
+      kind,
       title: recordTitle(id, r?.title),
       state: r?.state ?? "idle",
+      phase: !working ? "finished" : wait ? "queued" : stale ? "stale" : "working",
+      wait,
       born: time?.born ?? null,
       changed: time?.changed ?? null,
-      stale: Boolean(working && time && now - time.changed > STALE_MS),
+      stale,
     });
   }
   return items.sort((x, y) => (x.kind === y.kind ? 0 : x.kind === "agent" ? -1 : 1) || (x.born ?? Infinity) - (y.born ?? Infinity));
