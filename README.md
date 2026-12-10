@@ -36,6 +36,7 @@ checks the result. [AGENTS.md](AGENTS.md) has every step.
 | Inline input | `mods/dark-night-input/` | Press Cmd+Shift+J to focus the message field below the active terminal. Type a slash after whitespace to choose a skill. |
 | Role marks | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch`, `mods/roles.js`, `agent-roles.example.json` | The Orchestrator space gets a gold crown, the Reviewer a violet eye, and both sit in a **Team** section at the top of Agents whatever their status |
 | Remote tags | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch` | Spaces and agents on another machine get a blue cloud and the machine name |
+| Background work | `mods/dark-night-agents.patch`, `mods/background.js` | Under each local agent: its Claude Code background subagents and shells (name, age, state, red **stale** after 30 min with no new output) and its busiest processes with CPU %. A **Load** badge beside Agents compares the 1-minute load average to the core count. Reads process names only, never their arguments |
 | Notifications | Herdr’s shipped `toast` mod and bundled sounds | Native notifications for agents, without custom filtering or replacement sound playback |
 
 The sidebar mods start from Herdr's shipped `spaces` and `agents` mods ([mod API](https://herdr.dev)).

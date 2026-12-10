@@ -54,7 +54,7 @@ test("sidebar helpers each have one implementation across the mod sources", () =
   for (const mod of ["dark-night-agents", "dark-night-spaces"]) {
     const source = readFileSync(join(mods, mod, "main.js"), "utf8");
     assert.doesNotMatch(source, /(?:address|addr)\.(?:split|includes|indexOf)\(["']\/["']\)|child\(String\((?:subs|g\.members)\.length\)\)|roles\.find(?:Index)?\(/);
-    for (const helper of ["roles.js", "sidebar.js"]) {
+    for (const helper of ["roles.js", "sidebar.js", "background.js"]) {
       const path = join(mods, mod, helper);
       assert.ok(lstatSync(path).isSymbolicLink());
       assert.equal(realpathSync(path), resolve(mods, helper));

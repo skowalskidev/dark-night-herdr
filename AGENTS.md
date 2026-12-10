@@ -42,6 +42,7 @@ The sidebar marks two spaces and keeps them in a **Team** section at the top: th
 live.
 
 Keep sidebar worker summaries visible on expanded and folded groups, with local monitor, cloud, and blocked-worker attention counts.
+Show each local agent's background subagents, shells and busiest processes (names only) under it, and a machine load badge beside Agents.
 Use shared selection styles for all full and compact agent/space rows, with a contrasting accent indicator and weaker hover.
 
 ## 5. Verify
