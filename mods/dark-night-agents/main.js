@@ -2,10 +2,10 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, watchFolder, readTextFile, home, appHome, exec, hc, checking } from "herdr";
+import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, watchFolder, readTextFile, home, appHome, exec, hc, checking, notify } from "herdr";
 import { roleFor, followRoles, roleIndex } from "./roles.js";
 import { attentionGlyph, machineOf, needsAttention, statusColor, summarize, workerStatus, styleRow, selectedAgent } from "./sidebar.js";
-import { backgroundItems, busyProcesses, claudeProcesses, loadLevel, parseHolders, parseLoad, parsePs, parseStat, parseWaits, recordFile } from "./background.js";
+import { backgroundItems, busyProcesses, claudeProcesses, dueStaleAlerts, finishedAt, groupStillOwned, loadLevel, mergeHistory, parseHolders, parseLoad, parsePs, parseStat, parseWaits, pickPr, prLookupsDue, prQuery, recordFile, splitFinished, stopGroup, UNDO_MS, HISTORY_KEEP_MS } from "./background.js";
 
 // Agent roles get the remote cloud's treatment (see dark-night-spaces): role colour + icon, from the config's one source.
 let roles = [];   // set by followRoles from init
@@ -109,9 +109,32 @@ function loadBadge(t, { load, cpus }) {
     .child(`Load ${Math.round(load)}/${cpus}`);
 }
 
+// Stored JSON from localStorage, or the fallback when absent, unreadable or the wrong kind.
+function stored(key, fallback) {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) ?? "null");
+    return v !== null && typeof v === "object" && Array.isArray(v) === Array.isArray(fallback) ? v : fallback;
+  } catch { return fallback; }
+}
+
+// GitHub's PR colours: open green, draft grey, merged purple (the theme's sage and lilac).
+const prColor = (t, state) => (state === "merged" ? t.ansi5 : state === "open" ? t.ansi2 : null) ?? t.dim;
+// "#N" in the PR's state colour, as GitHub writes a PR reference; a click opens it in the browser.
+const prLink = (t, address, pr) => div()
+  .id(`pr-${address}`)
+  .flex_none()
+  .text_size(11)
+  .font_medium()
+  .text_color(prColor(t, pr.state))
+  .cursor_pointer()
+  .hover((s) => s.underline())
+  .tooltip(`Pull request #${pr.number} (${pr.state}): open on GitHub`)
+  .on_click((_e, cx) => { cx.stop_propagation(); exec("open", [pr.url]).catch(() => {}); })
+  .child(`#${pr.number}`);
+
 export default class Agents extends View {
   init(_props, cx) {
-    if (props()?.sortMenu) return;
+    if (props()?.sortMenu || props()?.history) return;
     cx.spawn(async (cx) => followRoles({ home, appHome, readTextFile, watchFolder }, (r) => { roles = r; cx.notify(); }));
     this.folded = new Set();
     // Each agent's last state and when it changed (ms), kept across restarts.
@@ -126,6 +149,9 @@ export default class Agents extends View {
     this.work = new Map();
     this.sessions = new Map();
     this.openFinished = new Set();   // agents whose finished background tasks are unfolded
+    this.stopping = new Map();   // agent:task → { target, at, task }: a Stop that Undo can still cancel
+    this.prs = new Map();   // folder\0branch → { at, pr, pending }: gh answers, kept PR_TTL_MS
+    this.alerted = stored("alerted", {});   // agent:task → ms: stale alerts already shown
     cx.timer.every(10000, (cx) => this.scan(cx));
     this.scan(cx);
   }
@@ -138,7 +164,7 @@ export default class Agents extends View {
     cx.spawn(async (cx) => {
       try {
         const [ps, sys] = await Promise.all([
-          exec("ps", ["-A", "-o", "pid=,ppid=,%cpu=,comm="]),
+          exec("ps", ["-A", "-o", "pid=,ppid=,pgid=,%cpu=,comm="]),
           exec("sysctl", ["-n", "vm.loadavg", "hw.logicalcpu"]),
         ]);
         const procs = parsePs(ps.stdout);
@@ -151,7 +177,7 @@ export default class Agents extends View {
           let info = null;
           try { info = got.code === 0 ? JSON.parse(got.stdout) : null; } catch { info = null; }
           if (!info?.pid) continue;
-          found.push({ address: a.address, records: info.records ?? {}, where: await this.session(procs, info.pid), busy: busyProcesses(procs, info.pid) });
+          found.push({ address: a.address, name: a.space_name, records: info.records ?? {}, where: await this.session(procs, info.pid), busy: busyProcesses(procs, info.pid), claude: claudeProcesses(procs, info.pid)[0]?.pid ?? null });
         }
         const files = found.flatMap((f) => (f.where ? Object.keys(f.records).filter((id) => /^[ab]/.test(id)).map((id) => recordFile(id, f.where)) : []));
         const times = files.length ? parseStat((await exec("stat", ["-f", "%B %m %N", ...files])).stdout) : new Map();
@@ -167,14 +193,119 @@ export default class Agents extends View {
         const now = Date.now();
         const beacons = await exec("find", [`${home()}/.local/state/herdr/waits`, "-maxdepth", "1", "-name", "*.json", "-exec", "cat", "{}", "+"]);
         const seen = { holders, procs, waits: parseWaits(beacons.stdout, now, procs) };
-        this.work = new Map(found.map((f) => [f.address, { items: backgroundItems(f.records, times, now, f.where, seen), busy: f.busy }]));
+        this.work = new Map(found.map((f) => [f.address, { items: backgroundItems(f.records, times, now, f.where, seen), busy: f.busy, claude: f.claude }]));
+        this.procs = procs;
+        this.keepHistory(found, now);
+        this.alertStale(now);
         cx.notify();
+        if (!this.prBusy) {
+          this.prBusy = true;
+          cx.spawn(async (cx) => { try { await this.lookupPrs(cx); } finally { this.prBusy = false; } });
+        }
       } catch {
         // A failed read keeps the last picture; the next tick tries again.
       } finally {
         this.scanning = false;
       }
     });
+  }
+
+  // Finished tasks older than a day leave the live list; History keeps them, even after their agent ends.
+  keepHistory(found, now) {
+    const names = new Map(found.map((f) => [f.address, f.name]));
+    const fresh = [];
+    for (const [address, w] of this.work) {
+      for (const i of splitFinished(w.items, now).archived) {
+        fresh.push({ key: `${address}:${i.id}`, agent: names.get(address) || address, title: i.title, kind: i.kind, finished: finishedAt(i) });
+      }
+    }
+    const kept = stored("history", []);
+    const next = mergeHistory(kept, fresh, now);
+    if (JSON.stringify(next) !== JSON.stringify(kept)) localStorage.setItem("history", JSON.stringify(next));
+  }
+
+  // Herdr's own toast, once per task, when a background task has been stale for over an hour.
+  alertStale(now) {
+    const due = dueStaleAlerts(this.work, this.alerted, now);
+    let dirty = false;
+    for (const [k, at] of Object.entries(this.alerted)) if (now - at > HISTORY_KEEP_MS) { delete this.alerted[k]; dirty = true; }
+    for (const { key, address, item } of due) {
+      const agent = agents().find((a) => a.address === address);
+      notify({
+        title: `Stale for over an hour: ${item.title}`,
+        body: `${agent?.space_name || address}: no heartbeat and no new output for ${duration(now - item.changed)}.`,
+        level: "warning",
+        ...(agent ? { action: { name: "pane.focus", args: { pane: agent.pane } } } : {}),
+      });
+      this.alerted[key] = now;
+      dirty = true;
+    }
+    if (dirty) localStorage.setItem("alerted", JSON.stringify(this.alerted));
+  }
+
+  // Each local worker's PR from gh: its branch's (a pane's), else the one its name gives. A few per scan,
+  // each at most once per PR_TTL_MS, one gh at a time: no polling storm.
+  async lookupPrs(cx) {
+    const wanted = this.workers().map((w) => prQuery(w)).filter(Boolean);
+    for (const q of prLookupsDue(wanted, this.prs, Date.now())) {
+      this.prs.set(q.key, { ...this.prs.get(q.key), pending: true });
+      let pr = null;
+      try {
+        const got = await exec("gh", q.args, { cwd: q.cwd, timeout: 15000 });
+        pr = got.code === 0 ? pickPr(got.stdout) : null;
+      } catch { pr = null; }
+      this.prs.set(q.key, { at: Date.now(), pr });
+      cx.notify();
+    }
+  }
+
+  // Local workers: agents outside the Team (folder and branch from their pane), and live sub-agents
+  // (their start folder; their branch is not reported, so their name stands in).
+  workers() {
+    const where = new Map(panes().map((p) => [p.pane, p]));
+    const out = [];
+    for (const a of agents()) {
+      if (machineOf(a) || roleFor(roles, a.space_name)) continue;
+      const p = where.get(a.pane);
+      out.push({ address: a.address, cwd: p?.cwd, branch: p?.branch, name: a.tab_name });
+    }
+    for (const k of terminals()) {
+      if (!k.parent || k.state !== "live" || machineOf(k)) continue;
+      out.push({ address: k.address, cwd: k.cwd, branch: null, name: k.name });
+    }
+    return out;
+  }
+
+  prFor(worker) {
+    const q = prQuery(worker);
+    return q ? this.prs.get(q.key)?.pr ?? null : null;
+  }
+
+  // Stop: SIGTERM to the task's own process group after UNDO_MS, unless Undo comes first. Like Activity
+  // Monitor's Quit (not Force Quit) and VS Code's SIGTERM: the program may still clean up.
+  stop(key, target, cx) {
+    const task = cx.timer.after(UNDO_MS, async (cx) => {
+      if (this.stopping.get(key)?.task !== task) return;
+      this.stopping.delete(key);
+      try {
+        const procs = parsePs((await exec("ps", ["-A", "-o", "pid=,ppid=,pgid=,%cpu=,comm="])).stdout);
+        if (!groupStillOwned(target, procs)) throw new Error("the task already ended or changed");
+        const got = await exec("kill", ["-TERM", `-${target.pgid}`]);
+        if (got.code !== 0) throw new Error(got.stderr.trim() || `kill exited ${got.code}`);
+      } catch (e) {
+        notify({ title: "Background task not stopped", body: String(e?.message ?? e), level: "error" });
+      }
+      cx.notify();
+      this.scan(cx);
+    });
+    this.stopping.set(key, { target, at: Date.now(), task });
+    cx.notify();
+  }
+
+  undoStop(key, cx) {
+    this.stopping.get(key)?.task.cancel();
+    this.stopping.delete(key);
+    cx.notify();
   }
 
   // The Claude Code session a terminal runs, from ~/.claude/sessions/<pid>.json (id and folder only).
@@ -204,10 +335,23 @@ export default class Agents extends View {
     const badge = (color, text) => div().flex_none().px(5).h(16).rounded(4).bg(color + "26").text_size(10.5)
       .text_color(color).flex().items_center().child(text);
     const kindOf = (i) => (i.kind === "agent" ? "Background subagent" : "Background shell");
+    const button = (id, text, tip, onClick) => div().id(id).flex_none().px(5).h(16).rounded(4).text_size(10.5)
+      .text_color(t.muted).border(1).border_color(t.input).flex().items_center().cursor_pointer()
+      .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip)
+      .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }).child(text);
     const itemRow = (i) => {
       const icon = svg(`mods/workspace-chrome/${i.kind === "agent" ? "layers" : "terminal"}.svg`).size(12).flex_none().text_color(t.dim);
       const right = [];
-      if (i.phase === "stale") right.push(badge(statusColor(t, "blocked"), `stale ${duration(now - i.changed)}`));
+      const key = `${a.address}:${i.id}`;
+      const stopping = this.stopping.get(key);
+      const target = stopping ? null : stopGroup(i, this.procs, w.claude);
+      if (stopping) {
+        right.push(badge(t.dim, "stopping"));
+        right.push(button(`undo-${key}`, "Undo", `Stops in ${Math.max(1, Math.ceil((UNDO_MS - (Date.now() - stopping.at)) / 1000))} s unless undone`, (cx) => this.undoStop(key, cx)));
+      } else if (i.phase === "stale") {
+        right.push(badge(statusColor(t, "blocked"), `stale ${duration(now - i.changed)}`));
+        if (target) right.push(button(`stop-${key}`, "Stop", `Ask ${target.name} (process group ${target.pgid}) to stop: SIGTERM after ${UNDO_MS / 1000} s, Undo until then`, (cx) => this.stop(key, target, cx)));
+      }
       if (i.phase === "queued") right.push(badge(t.dim, "queued"));
       if (i.born) right.push(age(now - i.born));
       right.push(i.phase === "working"
@@ -225,7 +369,7 @@ export default class Agents extends View {
     };
     // Live tasks stay listed; finished ones fold into one "N finished" row, like a CI run list's completed jobs.
     const live = w.items.filter((i) => i.phase !== "finished");
-    const done = w.items.filter((i) => i.phase === "finished");
+    const done = splitFinished(w.items, now).recent;
     const items = live.map(itemRow);
     if (done.length) {
       const open = this.openFinished.has(a.address);
@@ -322,7 +466,53 @@ export default class Agents extends View {
         })
         .child(svg(`mods/workspace-chrome/${s.icon}.svg`).size(14).flex_none().text_color(t.muted))
         .child(div().flex_1().child(s.label))
-        .when(s.id === on, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(14).flex_none().text_color(t.foreground)))));
+        .when(s.id === on, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(14).flex_none().text_color(t.foreground)))))
+      .child(div().mx(8).my(4).h(1).bg(t.border))
+      .child(h_flex()
+        .id("history")
+        .h(31)
+        .px(8)
+        .gap(9)
+        .rounded(7)
+        .items_center()
+        .text_color(t.foreground)
+        .hover((el) => el.bg(t.hover))
+        .on_click(() => {
+          closeOverlay(props().overlay);
+          openOverlay({ mod: "dark-night-agents", kind: "dialog", width: 440, height: 0.6, props: { history: true } });
+        })
+        .child(svg("mods/workspace-chrome/archive.svg").size(14).flex_none().text_color(t.muted))
+        .child(div().flex_1().child("Finished history"))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(String(stored("history", []).length))));
+  }
+
+  // Background tasks that finished over a day ago, newest first, kept for 30 days.
+  historyView(t) {
+    const list = stored("history", []);
+    const now = Date.now();
+    return v_flex()
+      .size_full()
+      .p(5)
+      .bg(t.popover)
+      .text_size(12.5)
+      .child(h_flex().px(8).pt(4).pb(8).items_center()
+        .child(div().flex_1().text_size(11).text_color(t.dim).child("Finished history"))
+        .child(div().id("history-close").text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
+          .on_click(() => closeOverlay(props().overlay))
+          .child(svg("mods/workspace-chrome/x.svg").size(13))))
+      .when(list.length === 0, (el) => el.child(div().px(8).text_color(t.dim).child("Nothing yet")))
+      .child(v_flex().id("history-list").flex_1().min_h(0).overflow_y_scrollbar().children(list.map((e) => h_flex()
+        .id(`h-${e.key}`)
+        .h(26)
+        .px(8)
+        .gap(8)
+        .flex_none()
+        .items_center()
+        .tooltip(`${e.kind === "agent" ? "Background subagent" : "Background shell"} of ${e.agent}: finished ${duration(now - e.finished)} ago`)
+        .child(svg(`mods/workspace-chrome/${e.kind === "agent" ? "layers" : "terminal"}.svg`).size(12).flex_none().text_color(t.dim))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(e.title))
+        .child(div().flex_none().max_w(110).truncate().text_size(11).text_color(t.dim).child(e.agent))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - e.finished))))));
   }
 
   peek(addr) {
@@ -352,6 +542,7 @@ export default class Agents extends View {
     const pic = icon(k.program, 14, t.foreground);
     const on = selectedAgent(k, shown);
     const machine = machineOf(k);
+    const pr = machine ? null : this.prFor({ cwd: k.cwd, branch: null, name: k.name });
     return h_flex()
       .id(`sub-${k.address}`)
       .pl(39)
@@ -370,6 +561,7 @@ export default class Agents extends View {
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
       .child(div().flex_1().truncate().text_color(on ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.address))
       .when(Boolean(machine), el => el.child(div().flex_none().ml(6).mr(6).child(machineTag(t, machine))))
+      .when(Boolean(pr), el => el.child(div().flex_none().ml(6).mr(6).child(prLink(t, k.address, pr))))
       .child(this.status(t, { status: st }, compact));
   }
 
@@ -387,6 +579,7 @@ export default class Agents extends View {
   render(cx) {
     const t = theme();
     if (props()?.sortMenu) return this.sortMenu(t);
+    if (props()?.history) return this.historyView(t);
     const collapsed = narrow();
     const sort = sortOf();
     let list = agents();
@@ -475,7 +668,9 @@ export default class Agents extends View {
     // agent's own title, never an automatic tab number unless two rows would
     // otherwise read the same.
     // Read the pane snapshot once: every host read copies the whole list into JS.
-    const leads = leadPanes(panes());
+    const allPanes = panes();
+    const leads = leadPanes(allPanes);
+    const paneOf = new Map(allPanes.map((p) => [p.pane, p]));
     const tabs = new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
     const labels = new Map(list.map(a => {
       const tab = tabs.get(a.tab);
@@ -496,6 +691,7 @@ export default class Agents extends View {
       const more = detail.get(a.address);
       const machine = machineOf(a);
       const role = roleFor(roles, a.space_name);
+      const pr = role || machine ? null : this.prFor({ cwd: paneOf.get(a.pane)?.cwd, branch: paneOf.get(a.pane)?.branch, name: a.tab_name });
       if (collapsed) {
         return h_flex()
           .id(`ag-${a.address}`)
@@ -562,6 +758,7 @@ export default class Agents extends View {
           .when(full && Boolean(role), el => el.child(svg(`mods/dark-night-spaces/${role}.svg`).size(11).flex_none().text_color(t[role] ?? t.accent)))
           .when(full && Boolean(more), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${more}`))))
         .when(Boolean(machine), el => el.child(machineTag(t, machine)))
+        .when(Boolean(pr), el => el.child(prLink(t, a.address, pr)))
         .when(subs.length > 0 || hasWork, el => el.child(fold(a, subs)))
         .when(this.hovered === a.address, el => el.child(pin))
         .when(this.hovered !== a.address && Boolean(when), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - when))))
@@ -640,7 +837,7 @@ export default class Agents extends View {
                 .text_size(11)
                 .text_color(t.dim)
                 .hover((s) => s.text_color(t.foreground))
-                .on_click(() => openOverlay({ mod: "dark-night-agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }))
+                .on_click(() => openOverlay({ mod: "dark-night-agents", kind: "popup", width: 220, height: 185, props: { sortMenu: true } }))
                 .tooltip(`Sort agents: ${sort.label}`)
                 .child(svg(`mods/workspace-chrome/${sort.icon}.svg`).size(14)),
             ),
