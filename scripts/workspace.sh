@@ -15,12 +15,22 @@
 # night-sky images (scripts/demo-images/) pasted into the message field from a private named pasteboard,
 # Herdr comes to the front for it (System Events, so the terminal needs the Automation permission): the
 # field takes focus, and so a paste, only in the window in front.
-# Usage: scripts/workspace.sh [--images]
+# With --files it writes preview-files.png: the same, with one image and two other files (scripts/demo-files/)
+# pasted, so the field shows a thumbnail and two file chips.
+# With --tasks it writes preview-tasks.png: the Orchestrator's stand-in also runs scripts/demo-tasks.sh, so its
+# background subagents and shells (working, and two finished) and a busy process show under it, beside the
+# Load badge (the machine's real load). The window comes to the front, as with --images: the sidebar scans only while it shows.
+# Usage: scripts/workspace.sh [--images | --files | --tasks]
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-images=""
-case "${1:-}" in "") ;; --images) images=1 ;; *) echo "usage: scripts/workspace.sh [--images]" >&2; exit 2 ;; esac
-out="$root/preview${images:+-images}.png"
+images="" tasks="" mode=""
+case "${1:-}" in
+  "") ;;
+  --images|--files) images=1 mode="-${1#--}" ;;
+  --tasks) tasks=1 mode="-tasks" ;;
+  *) echo "usage: scripts/workspace.sh [--images | --files | --tasks]" >&2; exit 2 ;;
+esac
+out="$root/preview$mode.png"
 agent="$root/scripts/demo-agent.sh"
 home="$(mktemp -d /tmp/dnw.XXXX)"   # short: the window's socket path must fit SUN_LEN
 real_home="$HOME"
@@ -36,12 +46,14 @@ cleanup() {
   rm -rf "$home"
 }
 trap cleanup EXIT
+trap 'exit 143' TERM INT HUP   # a stopped run still cleans up
 
 tool="$home/window"   # scripts/window.swift, compiled once: window id, icon count, chrome
 swiftc -O -o "$tool" "$root/scripts/window.swift" 2>"$home/swiftc.log" || { echo "workspace-shot: scripts/window.swift did not compile:" >&2; cat "$home/swiftc.log" >&2; exit 1; }
 printf '{}\n' > "$home/settings.json"
 [ -d "$real_home/.config/herdr-app/icons" ] && cp -R "$real_home/.config/herdr-app/icons" "$home/"   # agent icons Herdr caches
 mkdir -p "$fake/bin" && ln -s /bin/bash "$fake/bin/claude"   # stand-ins run as `claude`: Herdr's Claude icon
+[ -z "$tasks" ] || ln -s /bin/bash "$fake/bin/tile-render"   # --tasks: the busy process's name
 # The message field's pastes read this run's own named pasteboard, never the general clipboard: the
 # installed helper with --pasteboard added (previews, made with --thumbnail, pass through unchanged).
 cat > "$fake/bin/clipboard-shot" <<SH
@@ -79,10 +91,10 @@ bash "$root/scripts/install.sh" >"$home/install.log" 2>&1 || true   # the look, 
 bash "$root/scripts/install.sh" --check >"$home/check.log" 2>&1 || { echo "workspace: install.sh left the look incomplete:" >&2; cat "$home/install.log" "$home/check.log" >&2; exit 1; }
 
 claude="$fake/bin/claude"
-space() {  # space <name> <folder|""> <status> [transcript] [title] [machine]
-  herdr-app do space.new "{\"name\":\"$1\"${2:+,\"folder\":\"$2\"},\"argv\":[\"$claude\",\"$agent\",\"$3\",\"${4:-}\",\"${5:-}\"],\"focus\":false${6:+,\"machine\":\"$6\"}}" >/dev/null
+space() {  # space <name> <folder|""> <status> [transcript] [title] [machine] [tasks home]
+  herdr-app do space.new "{\"name\":\"$1\"${2:+,\"folder\":\"$2\"},\"argv\":[\"$claude\",\"$agent\",\"$3\",\"${4:-}\",\"${5:-}\"${7:+,\"$7\"}],\"focus\":false${6:+,\"machine\":\"$6\"}}" >/dev/null
 }
-space "Orchestrator" "$repo" working transcript "Observing plan"
+space "Orchestrator" "$repo" working transcript "Observing plan" "" "${tasks:+$fake}"
 space "Star chart" "$trees/star-chart" working "" "Chart export"
 space "Moonrise times" "$trees/moonrise-times" done "" "Moonrise table"
 space "Sky glossary" "$trees/sky-glossary" idle "" "Glossary terms"
@@ -114,7 +126,8 @@ agents() {
 }
 for _ in $(seq 1 60); do agents && break; sleep 0.5; done
 agents || { echo "workspace-shot: not every stand-in agent reported its status in 30 s" >&2; exit 1; }
-if [ -n "$images" ]; then
+if [ -n "$images$tasks" ]; then
+  # The sidebar scans background work only while the window shows (--tasks).
   # A message, then three images, each through the field's own paste. The field takes focus, and so a
   # paste, only in the window in front: bring it forward once (System Events, so the terminal needs the
   # Automation permission). Herdr can reload the mod, which drops the draft: the shot loop pastes again into
@@ -124,21 +137,38 @@ if [ -n "$images" ]; then
     { echo "workspace-shot: could not bring the window to the front (allow Automation for System Events)" >&2; exit 1; }
   sleep 2
 fi
+if [ -n "$tasks" ]; then
+  # Every stand-in record reported, then one more sidebar scan (every 10 s, while the window shows) so their rows show.
+  records() { hc get "$term" --json | python3 -c 'import json,sys; sys.exit(0 if len(json.load(sys.stdin).get("records") or {}) >= 7 else 1)'; }
+  for _ in $(seq 1 60); do records && break; sleep 0.5; done
+  records || { echo "workspace-shot: the stand-in background work did not report in 30 s" >&2; exit 1; }
+  sleep 12
+fi
+files_shown() {  # both file chips show their icon and name (an empty field there has a few colours)
+  for x in 790 1215; do [ "$("$tool" colours "$1" "$x" 1580 260 60)" -gt 15 ] || return 1; done
+}
 thumbs() {  # every thumbnail in that frame shows its image (an empty placeholder has a handful of colours)
+  [ "$mode" = -files ] && { [ "$("$tool" colours "$1" 576 1560 128 80)" -gt 40 ] && files_shown "$1"; return; }
   for x in 576 760 944; do [ "$("$tool" colours "$1" "$x" 1560 128 80)" -gt 40 ] || return 1; done
 }
 paste_all() {
   herdr-app do dark-night-input.focus >/dev/null 2>&1 || return 0   # mid-reload: the next round pastes
   sleep 0.5
-  "$tool" paste "$board" --text "Which of these shows the Orion Nebula best? Add it to tonight's plan."
+  if [ "$mode" = -files ]; then "$tool" paste "$board" --text "Check tonight's plan against these targets and the nebula shot."
+  else "$tool" paste "$board" --text "Which of these shows the Orion Nebula best? Add it to tonight's plan."; fi
   herdr-app do dark-night-input.paste >/dev/null; sleep 1
-  "$tool" paste "$board" "$root/scripts/demo-images/nebula.png" "$root/scripts/demo-images/moonrise.png" "$root/scripts/demo-images/star-chart.png"
+  if [ "$mode" = -files ]; then
+    "$tool" paste "$board" "$root/scripts/demo-images/nebula.png" "$root/scripts/demo-files/observing-plan.md" "$root/scripts/demo-files/targets.csv"
+  else
+    "$tool" paste "$board" "$root/scripts/demo-images/nebula.png" "$root/scripts/demo-images/moonrise.png" "$root/scripts/demo-images/star-chart.png"
+  fi
   herdr-app do dark-night-input.paste >/dev/null; sleep 3
 }
 [ -n "$images" ] && paste_all
 # The window itself, so the image has its title bar: herdr-app shot draws only the app's own frame.
 wid="$("$tool" id "$app_pid")" || { echo "workspace-shot: no window for pid $app_pid" >&2; exit 1; }
 
+icons=2000; [ -z "$tasks" ] || icons=1200
 why=""
 clean() {
   connected || { why="the stand-in machine is not connected"; return 1; }
@@ -150,11 +180,14 @@ clean() {
     || { why="another space or an overlay was showing: $(herdr-app status | tr -d '\n')"; return 1; }
 }
 for _ in $(seq 1 30); do
-  # Herdr's frame once every agent row has its Claude icon (217,119,87), then the window's chrome.
-  if clean && python3 "$root/scripts/settle.py" frame "$tool" "$home/frame.png" 217,119,87 2000 \
+  # Herdr's frame once every agent row has its Claude icon (217,119,87), then the window's chrome. With
+  # --tasks the background rows push the idle agents below the fold: fewer icons show.
+  if clean && python3 "$root/scripts/settle.py" frame "$tool" "$home/frame.png" 217,119,87 "$icons" \
     && { [ -z "$images" ] || thumbs "$home/frame.png" || { why="the message field lost its images"; paste_all; false; }; } \
     && screencapture -x -o -l"$wid" "$home/window.png" && clean; then
-    "$tool" frame "$home/frame.png" "$home/window.png" "$out"; echo "wrote $out"; exit 0
+    # A busy machine can catch the window's chrome mid-redraw: try another frame.
+    "$tool" frame "$home/frame.png" "$home/window.png" "$out" 2>"$home/frame.log" && { echo "wrote $out"; exit 0; }
+    why="$(cat "$home/frame.log")"
   fi
   sleep 1
 done

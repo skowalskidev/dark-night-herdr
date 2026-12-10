@@ -1,13 +1,13 @@
 # Dark Night
 
 Herdr on pure black, built around one Orchestrator agent.  
-• Orchestrator first: talk to one agent that manages every other agent and space.  
-• Message field: pasted images as thumbnails with a hover preview, any other file as a chip with its icon and size, skills found by words in any order, click anywhere to focus.  
+• Orchestrator first: one agent manages every other agent and space.  
+• Message field: image thumbnails, file chips, skills by words in any order, a Send button.  
+• Background work: each agent's subagents, shells and busy processes, with Stop and Undo.  
+• PR links and a Load badge.  
 • Pure black theme: pastel colours, JetBrains Mono.  
-• Team section: the Orchestrator (crown) and Reviewer (eye) on top.  
-• Agent counts: here, in the cloud, waiting on you.  
-• Remote tags: blue cloud and machine name.  
-• No focus rings.
+• Team section: Orchestrator (crown) and Reviewer (eye) on top.  
+• Agent counts, remote tags, no focus rings.
 
 ![Dark Night](preview.png)
 

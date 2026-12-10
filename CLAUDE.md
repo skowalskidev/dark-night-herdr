@@ -12,6 +12,9 @@ DO merge a finished, tested change to `main` and deploy it to the live Herdr ins
    bash scripts/test-input.sh --native
    node --test mods/*.test.mjs
    python3 scripts/settings.test.py
+   python3 scripts/readme-check.test.py
+   python3 scripts/readme-check.py
+   python3 scripts/features.py --check
    ```
 
 2. Push the branch and open a PR to `main` (agents never push `main` directly, never force-push). Scan the head, then squash-merge it pinned to that head:
@@ -29,6 +32,19 @@ DO merge a finished, tested change to `main` and deploy it to the live Herdr ins
 
    Expect `dark-night: done`, exit 0 and `"errors": []`.
 4. Delete the merged local branch.
+
+## Keep the README and previews current
+
+DO update `README.md` and retake the affected previews in the same PR whenever a change alters what a user
+sees in Herdr, or how the repo is installed or used. Retake with the repo's scripts, which use a throwaway
+window and never the live Herdr: `scripts/workspace.sh` (`preview.png`), `--images`, `--files`, `--tasks`
+(`preview-images.png`, `preview-files.png`, `preview-tasks.png`) and `scripts/screenshot.sh`
+(`assets/preview.png`). Add a `--<mode>` to `workspace.sh` for a new visible feature no preview shows. Run
+`scripts/features.py` after editing the feature block (herdr.dev shows 500 characters).
+
+`scripts/readme-check.py` fails a branch that changes `mods/`, `layouts/`, `themes/`, `extras/`,
+`scripts/install.sh` or `scripts/input/` without touching `README.md` or a preview. When the README and
+previews truly stay right, add a commit message line `README: unchanged, <why>`.
 
 DO update this file in the same change whenever Simon asks for a change to how Herdr behaves or how this repo ships.
 
