@@ -16,6 +16,7 @@ from backend import input_state
 ROOT = Path(__file__).resolve().parents[2]
 MOD = "dark-night-input"
 HELPERS = ("input-target.js", "input-delivery.js", "skill-index.js", "styles.js")
+ICONS = tuple(f"icons/{name}.svg" for name in ("file", "file-text", "file-archive", "file-pdf"))
 BINARIES = {"clipboard": "Clipboard.swift", "font-metrics": "FontMetrics.swift"}
 
 
@@ -61,7 +62,7 @@ def install(home, *, check=False):
         raise ValueError("Install Node.js to run the input service.")
     destination = home / "mods" / MOD
     expected = {destination / name: (ROOT / "mods" / MOD / name).read_bytes()
-                for name in ("main.js", "mod.json", *HELPERS)}
+                for name in ("main.js", "mod.json", *HELPERS, *ICONS)}
     runtime = json.dumps({"root": str(ROOT), "node": node}, indent=2) + "\n"
     expected[destination / "runtime.json"] = runtime.encode()
     keyfile = home / "keys.json"

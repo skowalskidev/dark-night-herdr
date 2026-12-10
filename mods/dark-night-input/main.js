@@ -1,10 +1,10 @@
-import { View, div, image } from "gpui-kit";
+import { View, div, image, svg } from "gpui-kit";
 import { Textarea, TextareaState, Popup, HoverCard, Button, VirtualListScrollHandle, v_virtual_list, h_flex, v_flex } from "gpui-base";
 import { appHome, readTextFile, agents, checking, exec, focused, nextCommand, props, run, settings, theme, watchFolder, writeTextFile } from "herdr";
 import { sourceAgent } from "./input-target.js";
 import { createDelivery, recoveryDraft } from "./input-delivery.js";
 import { createSkillIndex } from "./skill-index.js";
-import { frameStyle, inputOutline } from "./styles.js";
+import { frameStyle, inputOutline, sendButtonStyle } from "./styles.js";
 
 const fieldContext = "HerdrInlineMessage";
 const action = key => "herdr_inline_" + key;
@@ -58,6 +58,50 @@ export function makeRequest() {
   };
 }
 
+// Attachment kinds come from the backend's first-bytes sniff. History saved before
+// kinds existed holds only images.
+export function attachmentKind(item) { return item?.kind || "image"; }
+const fileIcons = { text: "file-text", archive: "file-archive", pdf: "file-pdf", file: "file" };
+export function fileIcon(kind) { return "mods/dark-night-input/icons/" + (fileIcons[kind] || "file") + ".svg"; }
+
+export function formatSize(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return "";
+  if (bytes < 1024) return bytes + " B";
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1024, unit = 0;
+  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
+  return (value >= 10 ? Math.round(value) : Math.round(value * 10) / 10) + " " + units[unit];
+}
+
+// A preview is only ever an image thumbnail or the backend's capped text head
+// (4 KB, 12 lines); archives and binaries get none.
+export function validPreview(item, preview) {
+  if (preview?.path !== item.path) return false;
+  if (attachmentKind(item) === "text") return typeof preview.text === "string" && preview.text.length <= 8192;
+  return Boolean(preview.thumbnail?.startsWith("/")) && typeof preview.thumbnail_asset === "string" &&
+    typeof preview.preview_asset === "string" && preview.width > 0 && preview.height > 0;
+}
+
+// Rows a draft occupies once soft-wrapped at `columns` cells, the way the
+// textarea word-wraps: Herdr's auto-grow counts only hard line breaks, so a long
+// single line otherwise draws past the footer. Stops counting at `limit`.
+export function wrappedRows(text, columns, limit = 4) {
+  if (!(columns >= 1)) return 1;
+  let rows = 0;
+  for (const line of String(text).split("\n")) {
+    let used = 0;
+    rows++;
+    for (const word of line.split(/(?<= )/u)) {
+      let length = word.length;
+      if (used && used + length - (word.endsWith(" ") ? 1 : 0) > columns) { rows++; used = 0; }
+      while (length > columns) { length -= columns; rows++; }
+      used += length;
+      if (rows >= limit) return limit;
+    }
+  }
+  return Math.max(1, Math.min(limit, rows));
+}
+
 export function imageSize(item, maxWidth, maxHeight) {
   if (!(item?.width > 0 && item?.height > 0)) return { width: maxWidth, height: maxHeight };
   const scale = Math.min(maxWidth / item.width, maxHeight / item.height);
@@ -98,7 +142,9 @@ export default class InlineInput extends View {
         cx.spawn(async () => { while (active) { await cx.sleep(60000); if (active) refresh(); } });
         return () => { active = false; };
       },
-      onChange: () => { this.lookup = ""; if (this.fieldFocused) this.complete(); else this.dismiss(); cx.notify(); },
+      // A refreshed catalog re-ranks an open menu, but never reopens one the
+      // person closed with Escape on this same draft and caret.
+      onChange: () => { if (this.lookup !== this.escaped) this.lookup = ""; if (this.fieldFocused) this.complete(); else this.dismiss(); cx.notify(); },
       onError: error => { if (this.target) this.notice(this.target, error.message); }
     });
     this.field.on("change", () => this.changed());
@@ -134,7 +180,7 @@ export default class InlineInput extends View {
           entry.deliveryMessage = result.message;
           this.notice(target, result.message);
         } else if (!result.released && entry.delivery.pending)
-          this.notice(target, "Delivery is preparing. Try Send now again if it stays pending.");
+          this.notice(target, entry.deliveryMessage = "Delivery is preparing. Try Send now again if it stays pending.");
         return result;
       },
       onChange: () => this.cx.notify(),
@@ -173,6 +219,19 @@ export default class InlineInput extends View {
     this.fitFooter();
   }
 
+  // The draft's wrapped rows (hard and soft, at most 4) set the field's minimum
+  // height, so the footer grows with a long single line too: the textarea's
+  // auto-grow counts hard line breaks only.
+  fitRows() {
+    const look = settings(), size = (look.font_size || 13) * (look.zoom || 1);
+    const cell = this.cellWidth || size * 0.6;
+    const columns = Math.floor(((this.fieldWidth || 0) - 12) / cell);
+    const rows = wrappedRows(this.field.value(), columns);
+    if (rows === this.minRows) return;
+    this.minRows = rows;
+    this.cx.notify();
+  }
+
   restore(draft) {
     this.lastEdit = null;
     this.restoring = true;
@@ -180,6 +239,7 @@ export default class InlineInput extends View {
       this.field.set_value(draft.text);
       this.field.set_selected_range({ start: draft.text.length, end: draft.text.length });
     } finally { this.restoring = false; }
+    this.fitRows();
     this.dismiss();
   }
 
@@ -192,6 +252,7 @@ export default class InlineInput extends View {
     session.historyIndex = null;
     session.original = null;
     session.message = "";
+    this.fitRows();
     this.complete();
     this.cx.notify();
   }
@@ -249,7 +310,7 @@ export default class InlineInput extends View {
     const move = to => { this.at = to; this.menuScroll.scroll_to_item(to); this.cx.notify(); };
     if (mode === "menu") return {
       up: () => move(Math.max(0, this.at - 1)), down: () => move(Math.min(this.items.length - 1, this.at + 1)),
-      accept: () => this.accept(), dismiss: () => this.dismiss()
+      accept: () => this.accept(), dismiss: () => { this.dismiss(); this.escaped = this.lookup; }
     };
     if (mode === "history") return { up: () => this.browse(-1), down: () => this.browse(1) };
     return {};
@@ -358,14 +419,13 @@ export default class InlineInput extends View {
     const target = this.target;
     for (const item of this.sessions.get(target)?.draft.attachments || []) {
       if (this.previews.has(item.path)) continue;
+      if (!["image", "text"].includes(attachmentKind(item))) { this.previews.set(item.path, { none: true }); continue; }
       this.previews.set(item.path, { pending: true });
       this.cx.spawn(async () => {
         try {
           const result = await this.request("preview", target, { session: target, attachments: [item.path] });
           const preview = result.attachments?.[0];
-          if (preview?.path !== item.path || !preview.thumbnail?.startsWith("/") ||
-              typeof preview.thumbnail_asset !== "string" || typeof preview.preview_asset !== "string" ||
-              !(preview.width > 0 && preview.height > 0)) throw Error("Preview unavailable.");
+          if (!validPreview(item, preview)) throw Error("Preview unavailable.");
           this.previews.set(item.path, preview);
         } catch (error) { this.previews.set(item.path, { error: error.message }); }
         this.cx.notify();
@@ -381,22 +441,59 @@ export default class InlineInput extends View {
     this.cx.notify();
   }
 
-  openImage(target, path) {
+  // An image opens in its viewer; any other file is only revealed in Finder, so
+  // an archive is never expanded and a huge file is never loaded by a click.
+  openAttachment(target, item) {
+    const image = attachmentKind(item) === "image";
     this.cx.spawn(async () => {
       try {
-        const result = await exec("/usr/bin/open", [path]);
-        if (result.code !== 0) throw Error("Cannot open this image.");
+        const result = await exec("/usr/bin/open", image ? [item.path] : ["-R", item.path]);
+        if (result.code !== 0) throw Error(image ? "Cannot open this image." : "Cannot show this file in Finder.");
       } catch (error) { this.notice(target, error.message); }
     });
   }
 
+  removeButton(item, textColor) {
+    const target = this.target;
+    return Button.new("remove-" + item.path).child("×").w(20).h(20).text_color(textColor).cursor_pointer()
+      .tooltip("Remove " + item.name).accessibility_label("Remove " + item.name)
+      .on_click((_, cx) => { cx.stop_propagation(); this.removeAttachment(target, item.path); });
+  }
+
+  // Non-image attachments: a file chip with a type icon, the name and the size.
+  // Text files add a hover card with the backend's capped first lines.
+  fileChip(item, colors, zoom, textColor) {
+    const preview = this.previews.get(item.path), target = this.target, kind = attachmentKind(item);
+    const size = formatSize(item.size);
+    const trigger = Button.new("file-" + item.path).h(64 * zoom).w(184 * zoom).flex_none().flex().items_center()
+      .gap(8).px(10).rounded(6).overflow_hidden().bg(colors.raised).cursor_pointer()
+      .tooltip(preview?.error ? item.name + ": " + preview.error : "Show " + item.name + " in Finder")
+      .accessibility_label([item.name, size].filter(Boolean).join(", "))
+      .on_click((_, cx) => { cx.stop_propagation(); this.openAttachment(target, item); })
+      .child(svg(fileIcon(kind)).size(22 * zoom).flex_none().text_color(textColor))
+      .child(v_flex().min_w(0).flex_1()
+        .child(div().text_size(12).text_color(textColor).truncate().child(item.name))
+        .child(div().text_size(11).text_color(colors.muted ?? textColor).truncate()
+          .child([kind === "file" ? "" : kind.toUpperCase(), size].filter(Boolean).join(" · "))));
+    const bounds = window.bounds();
+    const control = typeof preview?.text === "string" && preview.text ? HoverCard.new("preview-" + item.path).trigger(trigger)
+      .content(v_flex().gap(6).p(8).bg(colors.popover).text_color(colors.foreground).rounded(6)
+        .w(Math.max(200, Math.min(560 * zoom, bounds.width - 32))).max_h(Math.max(120, Math.min(360 * zoom, bounds.height - 64)))
+        .overflow_hidden()
+        .child(div().text_size(11).font_family(settings().font_family || "Menlo").whitespace_normal().child(preview.text))
+        .when(Boolean(preview.truncated), el => el.child(div().text_size(11).text_color(colors.muted ?? colors.foreground)
+          .child("First lines only")))) : trigger;
+    return h_flex().gap(2).flex_none().items_start().child(control).child(this.removeButton(item, textColor));
+  }
+
   attachment(item, colors, zoom, textColor = colors.foreground) {
+    if (attachmentKind(item) !== "image") return this.fileChip(item, colors, zoom, textColor);
     const preview = this.previews.get(item.path), target = this.target;
     const size = imageSize(preview, 64 * zoom, 64 * zoom);
     const trigger = Button.new("thumbnail-" + item.path).w(64 * zoom).h(64 * zoom)
       .flex_none().flex().items_center().justify_center().rounded(6).overflow_hidden().bg(colors.raised)
       .cursor_pointer().tooltip(preview?.error || item.name).accessibility_label("Open " + item.name)
-      .on_click((_, cx) => { cx.stop_propagation(); this.openImage(target, item.path); })
+      .on_click((_, cx) => { cx.stop_propagation(); this.openAttachment(target, item); })
       .child(preview?.thumbnail_asset ? image(preview.thumbnail_asset).w(size.width).h(size.height).rounded(4) : div().text_size(11).child(item.name));
     const bounds = window.bounds();
     const large = imageSize(preview, Math.max(64, Math.min(640 * zoom, bounds.width - 32)),
@@ -405,10 +502,7 @@ export default class InlineInput extends View {
       .content(v_flex().gap(6).p(8).bg(colors.popover).text_color(colors.foreground).rounded(6)
         .child(image(preview.preview_asset).w(large.width).h(large.height).rounded(4))
         .child(div().text_size(11).truncate().child(item.name))) : trigger;
-    return h_flex().gap(2).flex_none().items_start().child(control)
-      .child(Button.new("remove-" + item.path).child("×").w(20).h(20).text_color(textColor)
-        .tooltip("Remove " + item.name).accessibility_label("Remove " + item.name)
-        .on_click((_, cx) => { cx.stop_propagation(); this.removeAttachment(target, item.path); }));
+    return h_flex().gap(2).flex_none().items_start().child(control).child(this.removeButton(item, textColor));
   }
 
   browse(direction) {
@@ -439,6 +533,7 @@ export default class InlineInput extends View {
         const result = await this.request("appearance", target, {});
         if (!(result.row_height > 0)) throw Error("Terminal font measurements are unavailable.");
         this.rowHeight = result.row_height;
+        if (result.cell_width > 0) { this.cellWidth = result.cell_width; this.fitRows(); }
         this.metricsKey = key;
         const session = this.sessions.get(target);
         if (session?.metricError && session.message === session.metricError) session.message = "";
@@ -502,9 +597,11 @@ export default class InlineInput extends View {
       .on_item_click((value, cx) => { cx.stop_propagation(); this.accept(this.items.findIndex(item => item.value === value)); });
     // A press on the text itself places the caret natively; only presses on the
     // rest of the frame reach the root's focusEnd().
-    const intrinsic = div().id("inline-field-size").w_full().flex_none().key_context(keyContexts[this.keyMode()])
+    const intrinsic = div().id("inline-field-size").w_full().flex_none().min_h(Math.ceil(height || size) * (this.minRows || 1))
+      .key_context(keyContexts[this.keyMode()])
       .on_click((_, cx) => cx.stop_propagation()).on_size_change(size => {
       this.intrinsicHeight = size.height;
+      if (size.width !== this.fieldWidth) { this.fieldWidth = size.width; this.fitRows(); }
       this.fitFooter();
     }).child(field);
     const popup = Popup.new("inline-skills", intrinsic).anchor("bottom_left")
@@ -523,10 +620,16 @@ export default class InlineInput extends View {
     const pending = state?.delivery?.pending;
     const label = pending ? "Send now" : "Send";
     const enabled = Boolean(this.target && (pending || (!state?.imports && (state?.draft.text.trim() || chips.length))));
-    const button = Button.new("inline-send").flex_none().px(10).py(4).rounded(5)
-      .bg(colors.raised).text_color(enabled ? outline.color : frame.muted).text_size(12)
-      .border_1().border_color(enabled ? outline.color : colors.border)
-      .hover(el => el.bg(colors.hover)).disabled(!enabled || Boolean(state?.delivery?.forcing))
+    const sendLook = sendButtonStyle(colors, outline.color);
+    const live = enabled && !state?.delivery?.forcing;
+    let button = Button.new("inline-send").flex_none().px(10).py(4).rounded(5).text_size(12).border_1();
+    button = live
+      ? button.bg(sendLook.fill).text_color(sendLook.text).border_color(sendLook.fill).cursor_pointer()
+        .hover(el => el.bg(sendLook.hover).border_color(sendLook.hover))
+        .active(el => el.bg(sendLook.pressed).border_color(sendLook.pressed))
+        .focus(el => el.bg(sendLook.hover).border_color(sendLook.ring))
+      : button.bg(frame.background).text_color(sendLook.disabledText).border_color(sendLook.disabledBorder).cursor_default();
+    button = button.disabled(!live)
       .accessibility_label(label).tooltip(pending ? "Clear the terminal draft and release the waiting message" : "Send message")
       .on_click((_, cx) => { cx.stop_propagation(); this.sendButton(); }).child(label);
     root = root.child(h_flex().w_full().gap(6).items_start().child(body.flex_1().min_w(0).child(popup)).child(button));

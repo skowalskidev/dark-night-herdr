@@ -122,7 +122,15 @@ enum ClipboardTests {
         checkError("complete PNG") { _ = try capture(board, in: dest) }
         try Data(repeating: 0, count: imageLimit + 1).write(to: source)
         offer(fileItem())
-        checkError("25 MiB") { _ = try capture(board, in: dest, hasPromise: noPromise) }
+        let oversized = try capture(board, in: dest, hasPromise: noPromise)
+        precondition(oversized.attachments.isEmpty && oversized.files == [source.path], "An over-limit image attaches as a file")
+        let archive = root.appendingPathComponent("bundle.zip")
+        try Data("PK\u{3}\u{4}".utf8).write(to: archive)
+        let zipItem = NSPasteboardItem()
+        zipItem.setString(archive.absoluteString, forType: .fileURL)
+        offer(zipItem)
+        let zipped = try capture(board, in: dest, hasPromise: noPromise)
+        precondition(zipped.attachments.isEmpty && zipped.files == [archive.path], "A copied zip is passed by path, never read")
 
         board.clearContents()
         let lazy = LazyImageProvider(png)

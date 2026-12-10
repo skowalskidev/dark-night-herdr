@@ -3,7 +3,7 @@
 <!-- features -->
 Herdr on pure black, built around one Orchestrator agent.  
 • Orchestrator first: talk to one agent that manages every other agent and space.  
-• Message field: pasted images as thumbnails with a hover preview, skills by Tab, Enter or arrows, click anywhere to focus.  
+• Message field: pasted images as thumbnails with a hover preview, any other file as a chip with its icon and size, skills found by words in any order, click anywhere to focus.  
 • Pure black theme: pastel colours, JetBrains Mono.  
 • Team section: the Orchestrator (crown) and Reviewer (eye) on top.  
 • Agent counts: here, in the cloud, waiting on you.  
@@ -67,12 +67,14 @@ in Settings.
 
 ## Using the message field
 
-Press **Cmd+Shift+J** to focus the field. Type `please /verify` and choose an installed skill.
+Press **Cmd+Shift+J** to focus the field. Type `please /verify` and choose an installed skill. Words match in
+any order, across dashes and colons: `/full ship`, `/ship full` and `/sk:ship full` all find `sk:ship-full-detailed-workflow`.
 **Enter** accepts an open suggestion. A separate Enter submits the draft to its pinned terminal.
 **Shift+Enter** adds a line. **Ctrl+P** and **Ctrl+N** browse the recipient’s history.
 
-Paste an image or drop a readable local file. Its thumbnail appears alongside the draft.
-Hover for a larger preview, click to open the original, or use × to remove the attachment.
+Paste an image or drop any readable local file. An image shows as a thumbnail: hover for a larger preview,
+click to open the original. Any other file shows as a chip with its type icon and size: hover a text file for its
+first lines, click to show it in Finder. Use × to remove an attachment.
 The next draft remains editable during delivery. If delivery is unconfirmed, the affected drafts
 return for review. [Input implementation and verification](scripts/input/README.md).
 

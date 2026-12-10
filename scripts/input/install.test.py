@@ -79,6 +79,8 @@ class InputInstallationTests(unittest.TestCase):
                 self.assertEqual((install.ROOT / "mods" / install.MOD / name).read_bytes(),
                                  (install.ROOT / "mods" / name).read_bytes(), "mod copy drifted: " + name)
             self.assertFalse((mod / "fuzzy.js").exists())
+            for name in install.ICONS:
+                self.assertTrue((mod / name).read_text().startswith("<svg"), name)
             self.assertEqual(json.loads((mod / "runtime.json").read_text())["root"],str(install.ROOT))
 
 

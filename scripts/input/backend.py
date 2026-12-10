@@ -190,16 +190,55 @@ def session_dir(home, session):
     return private_dir(base / session.replace("/", "%2F"))
 
 
-def image_file(path):
-    if not path.is_file() or path.is_symlink():
-        raise ValueError("Choose a regular image file.")
+# Drawn as text in the preview: keep tabs and newlines, drop every other control character.
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+IMAGE_MAGIC = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"II*\0", b"MM\0*", b"BM")
+HEIF_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1", b"avif", b"avis"}
+ARCHIVE_MAGIC = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08", b"\x1f\x8b", b"7z\xbc\xaf\x27\x1c",
+                 b"Rar!\x1a\x07", b"BZh", b"\xfd7zXZ\x00", b"(\xb5/\xfd")
+# A text preview reads at most this many bytes from the start of the file; nothing
+# else in an attachment is ever read, decoded or walked (archives stay opaque).
+TEXT_PREVIEW_BYTES = 4096
+TEXT_PREVIEW_LINES = 12
+TEXT_PREVIEW_COLUMNS = 200
+
+
+def regular_file(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Choose a file, not a folder or link.")
+
+
+def file_kind(path):
+    """Classify by the first bytes only: image, pdf, archive, text or file."""
     with path.open("rb") as f:
-        h = f.read(32)
-    if not (h.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a",
-                          b"II*\0", b"MM\0*", b"BM")) or h[:4] == b"RIFF" and h[8:12] == b"WEBP"
-            or h[4:8] == b"ftyp" and h[8:12] in
-            {b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1", b"avif", b"avis"}):
-        raise ValueError("Unrecognized image format.")
+        head = f.read(TEXT_PREVIEW_BYTES)
+    if head.startswith(IMAGE_MAGIC) or head[:4] == b"RIFF" and head[8:12] == b"WEBP" or \
+            head[4:8] == b"ftyp" and head[8:12] in HEIF_BRANDS:
+        return "image"
+    if head.startswith(b"%PDF-"):
+        return "pdf"
+    if head.startswith(ARCHIVE_MAGIC) or head[257:262] == b"ustar":
+        return "archive"
+    if b"\0" in head:
+        return "file"
+    try:
+        head.decode("utf-8")
+    except UnicodeDecodeError as error:
+        # A multi-byte character cut by the read limit is still text.
+        if error.start < len(head) - 3:
+            return "file"
+    return "text"
+
+
+def text_preview(path):
+    """At most TEXT_PREVIEW_BYTES from the start, decoded leniently, line and column capped."""
+    with path.open("rb") as f:
+        head = f.read(TEXT_PREVIEW_BYTES)
+    lines = head.decode("utf-8", "replace").replace("\r\n", "\n").split("\n")
+    shown = [CONTROL.sub("", line.replace("\t", "    "))[:TEXT_PREVIEW_COLUMNS] for line in lines[:TEXT_PREVIEW_LINES]]
+    truncated = path.stat().st_size > len(head) or len(lines) > TEXT_PREVIEW_LINES or \
+        any(len(line) > TEXT_PREVIEW_COLUMNS for line in lines)
+    return {"text": "\n".join(shown).rstrip(), "truncated": truncated}
 
 
 def owned(base, value):
@@ -207,13 +246,24 @@ def owned(base, value):
     path = Path(safe_text(raw))
     if not path.is_absolute() or not path.resolve().is_relative_to(base.resolve()) or path.is_symlink():
         raise ValueError("Attachment belongs to another session.")
-    image_file(path)
-    if path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077:
+    regular_file(path)
+    info = path.stat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError("Attachment must be private.")
     name = safe_text(value.get("name", path.name) if isinstance(value, dict) else path.name)
     if not name or name != Path(name).name:
         raise ValueError("Invalid attachment name.")
-    return {"name": name, "path": str(path.resolve())}
+    return {"name": name, "path": str(path.resolve()), "kind": file_kind(path), "size": info.st_size}
+
+
+def copy_file(source, dest):
+    """APFS clone first (instant, no extra space for a 500 MB file), else a streamed copy."""
+    if sys.platform == "darwin" and subprocess.run(["/bin/cp", "-c", "--", str(source), str(dest)],
+                                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        return
+    dest.unlink(missing_ok=True)
+    with source.open("rb") as src, dest.open("xb") as out:
+        shutil.copyfileobj(src, out, 1024 * 1024)
 
 
 def attach(base, values):
@@ -222,10 +272,9 @@ def attach(base, values):
     try:
         for value in values:
             source = Path(safe_text(value))
-            image_file(source)
+            regular_file(source)
             dest = Path(tempfile.mkdtemp(dir=folder)) / source.name
-            with source.open("rb") as src, dest.open("xb") as out:
-                shutil.copyfileobj(src, out)
+            copy_file(source, dest)
             dest.chmod(0o600)
             result.append(owned(base, str(dest)))
         return {"attachments": result}
@@ -247,6 +296,11 @@ def preview(base, values, helper, home):
             raise ValueError("Unsafe preview asset directory.")
     folder = private_dir(private_dir(data / "dark-night-previews") / base.name)
     for image in images:
+        if image["kind"] == "text":
+            image.update(text_preview(Path(image["path"])))
+            continue
+        if image["kind"] != "image":
+            continue
         raw = command_json([helper, "--thumbnail", image["path"], "--destination", str(folder)],
                            "Could not preview this image.", clipboard=True)
         item, = raw["attachments"]
@@ -653,10 +707,10 @@ def submit_entry(base, target, session, draft, items, folder):
     for attachment in attachments:
         path = attachment["path"]
         if "/" in target:
-            result = command_json([hc, "put", "--json", target, path], "Image transfer failed.")
+            result = command_json([hc, "put", "--json", target, path], "File transfer failed.")
             path = safe_text(result.get("path"))
             if not path or result.get("bytes") != Path(attachment["path"]).stat().st_size:
-                raise ValueError("Incomplete image transfer.")
+                raise ValueError("Incomplete file transfer.")
         paths.append(path)
     if paths:
         check_target(hc, target)
@@ -757,6 +811,11 @@ def main():
                 result["text"] = safe_text(raw["text"], multiline=True)
             if not result["attachments"]:
                 shutil.rmtree(folder)
+            files = raw.get("files") or []
+            if not isinstance(files, list):
+                raise ValueError("Invalid clipboard files.")
+            if files:
+                result["attachments"] += attach(base, files)["attachments"]
             return result
         except Exception:
             shutil.rmtree(folder)

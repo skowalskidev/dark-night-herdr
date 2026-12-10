@@ -2,7 +2,7 @@
 
 Herdr on pure black, built around one Orchestrator agent.  
 • Orchestrator first: talk to one agent that manages every other agent and space.  
-• Message field: pasted images as thumbnails with a hover preview, skills by Tab, Enter or arrows, click anywhere to focus.  
+• Message field: pasted images as thumbnails with a hover preview, any other file as a chip with its icon and size, skills found by words in any order, click anywhere to focus.  
 • Pure black theme: pastel colours, JetBrains Mono.  
 • Team section: the Orchestrator (crown) and Reviewer (eye) on top.  
 • Agent counts: here, in the cloud, waiting on you.  
@@ -89,7 +89,7 @@ pastels (rose `#dc8c95`, sage `#a6bd91`, sand `#d8be87`, steel `#96b2d7`, lilac 
   `{"roles": [{"role": "orchestrator", "space": "Orchestrator"}, {"role": "reviewer", "space": "Reviewer"}]}`
   and follows it with `watchFolder`. Uses `readTextFile`, `home`, `appHome`, `watchFolder`, `agents`,
   `terminals` (a terminal with a `parent` is a sub-agent).
-- **`mods/dark-night-input/`** sits below the active pane. It provides multiline editing, watched skill suggestions, image previews, per-recipient history and ordered submission.
+- **`mods/dark-night-input/`** sits below the active pane. It provides multiline editing, watched skill suggestions, image previews and file chips, per-recipient history and ordered submission.
 - **Shipped mods used as they are:** `workspace-chrome` (brand, footer, and its `monitor`, `branch`,
   `spinner`, `pin`, `chevron-right` icons), `tabs`, `pane`, `files`, `changes`, `workspace-status`.
 - **Theme** `themes/dark-night.json`, shown with `app.theme {"name": "dark-night"}` (light mode:

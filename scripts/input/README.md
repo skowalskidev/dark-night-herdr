@@ -48,6 +48,15 @@ removing a draft attachment does not delete its file or history. Failed previews
 filename and removal control. See the mainstream [VS Code attachment controls](https://github.com/microsoft/vscode/blob/592fe365d0b1d99d88882b2715cd3867202d4b31/src/vs/workbench/contrib/chat/browser/attachments/chatAttachmentWidgets.ts#L176-L204)
 and [Zed image preview](https://github.com/zed-industries/zed/blob/9790dd1aee86f8dd2caf07fbeaa3233e759aaaa7/crates/agent_ui/src/mention_set.rs#L1555-L1565).
 
+Any other file (a zip, a PDF, a log, a disk image) attaches as a file chip: a type icon, the name, the
+kind and the size. The backend classifies a file by its first 4 KB only and copies it with an APFS clone
+(`cp -c`), so a 500 MB file attaches in about a second without being read. A text file's hover shows at
+most its first 4 KB, 12 lines and 200 columns, decoded leniently with control and bidi characters dropped.
+Archives and binaries are never opened, parsed or listed, and a click reveals them in Finder rather than
+opening them. A pasted Finder file that is not an image (or is an image over 25 MiB) is copied the same way.
+This matches [VS Code's chat attachments](https://github.com/microsoft/vscode/blob/main/src/vs/workbench/contrib/chat/browser/attachments/chatAttachmentWidgets.ts)
+(file-kind icon and name, no contents) and Zed's agent, which falls back to the first 1 KB of an oversized file.
+
 `FontMetrics.swift` reuses Herdr’s face metrics and device-pixel rounding. It registers the upstream
 OFL faces only in its process and reports row/cell dimensions; no system font is installed. Source
 versions and hashes are in `assets/input-fonts/`. Backend settings resolution follows the active
@@ -73,7 +82,12 @@ The docked field uses the terminal pane's radius and border/focus token names, c
 from its source layout. Canonical `mods/styles.js` resolves the live theme tokens for the border.
 The built-in HoverCard owns preview hover delays and keeps its popup inside the window. The original terminal remains visible above the message field.
 
-The right-edge **Send** button submits the literal draft. Enter still accepts suggestions while its menu is open. While a submission is pending,
+The right-edge **Send** button submits the literal draft. It is filled with the field's blue and labelled in
+a colour at least 4.5:1 against it, following Apple's guidance to give the likely action a prominent,
+accent-filled button with a press state ([HIG Buttons](https://developer.apple.com/design/human-interface-guidelines/buttons)).
+Hover brightens it on a dark theme (darkens on a light one), press sinks it, keyboard focus adds a ring at
+least 3:1 against the fill, and the pointer is a hand. Disabled drops the fill and the pointer
+([WCAG 1.4.11](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html) exempts inactive controls). Enter still accepts suggestions while its menu is open. While a submission is pending,
 that button becomes **Send now**. It signals that exact delivery to cancel its original `terminal.send`
 RPC. Only `error.data.kind: "cancelled"` together with the exact message `send cancelled before typing` permits clearing the terminal draft
 and sending the original payload again. If the original send already typed, its success

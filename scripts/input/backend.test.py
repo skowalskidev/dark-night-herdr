@@ -587,6 +587,86 @@ print(json.dumps(dict(attachments=[dict(path=str(p),name=p.name)])))
         self.assertTrue(Path(result["attachments"][0]["path"]).exists())
         self.assertFalse(self.calls())
 
+    def test_any_file_attaches_as_a_chip_without_parsing_it(self):
+        import time, zipfile
+        archive = self.home / "bundle.zip"
+        with zipfile.ZipFile(archive, "w") as z:
+            for n in range(2000):
+                z.writestr(f"dir{n % 50}/file{n}.txt", "x" * 1000)
+        text = self.home / "notes.md"
+        text.write_text("# Title\n\tindented\x1b[31m\u202e\n" + "é" * 3000 + "\n" + "line\n" * 5000)
+        binary = self.home / "blob.bin"
+        binary.write_bytes(bytes(range(256)) * 64)
+        pdf = self.home / "doc.pdf"
+        pdf.write_bytes(b"%PDF-1.7\n" + b"0" * 100)
+        big = self.home / "huge.log"
+        with big.open("wb") as f:
+            f.truncate(500 * 1024 * 1024)
+            f.seek(0); f.write(b"start of a huge log\n")
+        started = time.monotonic()
+        items = self.call("attach", data=dict(session="t1", attachments=[str(p) for p in (archive, text, binary, pdf, big, self.src)]))["attachments"]
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertEqual([i["kind"] for i in items], ["archive", "text", "file", "pdf", "file", "image"])
+        self.assertEqual([i["name"] for i in items], ["bundle.zip", "notes.md", "blob.bin", "doc.pdf", "huge.log", "pasted image.png"])
+        self.assertEqual(items[4]["size"], 500 * 1024 * 1024)
+        self.assertEqual(items[0]["size"], archive.stat().st_size)
+        for item in items:
+            self.assertEqual(stat.S_IMODE(Path(item["path"]).stat().st_mode), 0o600)
+        helper = self.home / "thumb-helper"
+        helper.write_text("#!/usr/bin/env python3\nimport sys\nsys.exit('a non-image must never reach the image helper')\n")
+        helper.chmod(0o700)
+        self.env["HERDR_CLIPBOARD"] = str(helper)
+        self.env["HERDR_APP_HOME"] = str(self.home / "profile")
+        started = time.monotonic()
+        previews = self.call("preview", data=dict(session="t1", attachments=[i["path"] for i in items[:5]]))["attachments"]
+        self.assertLess(time.monotonic() - started, 5)
+        zipped, notes, blob, document, huge = previews
+        self.assertNotIn("text", zipped)
+        self.assertNotIn("text", blob)
+        self.assertNotIn("text", document)
+        self.assertTrue(notes["truncated"])
+        self.assertTrue(notes["text"].startswith("# Title\n    indented[31m\n"))
+        self.assertLessEqual(len(notes["text"].encode()), 4096)
+        self.assertLessEqual(max(len(line) for line in notes["text"].split("\n")), 200)
+        self.assertNotIn("\x1b", notes["text"])
+        self.assertEqual(huge["kind"], "file", "NUL bytes after the header make it binary")
+        self.assertFalse(self.calls())
+
+    def test_text_preview_reads_only_the_first_4kb(self):
+        big = self.home / "big.txt"
+        with big.open("w") as f:
+            for n in range(200000):
+                f.write(f"row {n}\n")
+        item, = self.call("attach", data=dict(session="t1", attachments=[str(big)]))["attachments"]
+        self.assertEqual(item["kind"], "text")
+        self.env["HERDR_CLIPBOARD"] = "/usr/bin/true"
+        self.env["HERDR_APP_HOME"] = str(self.home / "profile")
+        preview, = self.call("preview", data=dict(session="t1", attachments=[item["path"]]))["attachments"]
+        self.assertEqual(preview["text"].split("\n")[:2], ["row 0", "row 1"])
+        self.assertEqual(len(preview["text"].split("\n")), 12)
+        self.assertTrue(preview["truncated"])
+
+    def test_folders_and_links_are_refused_with_a_readable_reason(self):
+        folder = self.home / "folder"
+        folder.mkdir()
+        link = self.home / "link.png"
+        link.symlink_to(self.src)
+        for path in (folder, link, self.home / "missing.zip"):
+            failure = self.call("attach", data=dict(session="t1", attachments=[str(path)]), fail=True)
+            self.assertEqual(failure["error"], "Choose a file, not a folder or link.")
+
+    def test_pasted_files_copy_like_a_drop(self):
+        archive = self.home / "copied in finder.zip"
+        archive.write_bytes(b"PK\x03\x04" + b"\0" * 64)
+        helper = self.home / "clipboard"
+        helper.write_text("#!/usr/bin/env python3\nimport json\nprint(json.dumps(dict(files=[%r])))\n" % str(archive))
+        helper.chmod(0o700)
+        self.env["HERDR_CLIPBOARD"] = str(helper)
+        item, = self.call("paste", "--session", "t7")["attachments"]
+        self.assertEqual((item["name"], item["kind"], item["size"]), ("copied in finder.zip", "archive", 68))
+        self.assertNotEqual(item["path"], str(archive))
+        self.assertTrue(archive.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
