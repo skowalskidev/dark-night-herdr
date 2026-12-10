@@ -268,3 +268,28 @@ test("gh query: the branch's PR first, the name's PR on a default branch, none w
   assert.deepEqual(pickPr(JSON.stringify({ number: 1923, state: "MERGED", url: "https://github.com/o/r/pull/1923", isDraft: false })),
     { number: 1923, url: "https://github.com/o/r/pull/1923", state: "merged" }, "gh pr view answers one object");
 });
+
+test("stop on real processes: SIGTERM reaches the task's group and nothing else", async () => {
+  const { spawn, execFileSync } = await import("node:child_process");
+  // This test process plays the agent's claude; a detached shell leads a group of its own, with a child in it.
+  const task = spawn("/bin/sh", ["-c", "sleep 30 & wait"], { detached: true, stdio: "ignore" });
+  const sibling = spawn("/bin/sh", ["-c", "sleep 30"], { stdio: "ignore" });   // in this process's group
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    const procs = parsePs(execFileSync("ps", ["-A", "-o", "pid=,ppid=,pgid=,%cpu=,comm="], { encoding: "utf8" }));
+    const child = procs.find((p) => p.ppid === task.pid);
+    assert.ok(child, "the task's sleep runs");
+    const target = stopGroup({ kind: "shell", phase: "stale", holders: [child.pid] }, procs, process.pid);
+    assert.deepEqual([target?.pgid, target?.leader], [task.pid, task.pid]);
+    assert.equal(stopGroup({ kind: "shell", phase: "stale", holders: [sibling.pid] }, procs, process.pid), null, "shares the agent's group");
+    assert.equal(groupStillOwned(target, procs), true);
+    execFileSync("kill", ["-TERM", `-${target.pgid}`]);
+    await new Promise((r) => setTimeout(r, 300));
+    const after = parsePs(execFileSync("ps", ["-A", "-o", "pid=,ppid=,pgid=,%cpu=,comm="], { encoding: "utf8" }));
+    assert.equal(after.some((p) => p.pgid === target.pgid && !p.name.startsWith("(")), false, "the whole task group ended");
+    assert.ok(after.some((p) => p.pid === sibling.pid), "the agent's own group is untouched");
+  } finally {
+    try { process.kill(-task.pid, "SIGKILL"); } catch {}
+    sibling.kill("SIGKILL");
+  }
+});
