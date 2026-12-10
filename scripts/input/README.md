@@ -4,8 +4,19 @@ Herdr’s GPUI Textarea, Popup and HoverCard render the field and its previews b
 `mods/skill-index.js` owns the cached skill list, ranking and token replacement. The mod starts
 discovery in the background and uses recursive watches to refresh added, edited, removed and linked
 skills. A failed refresh preserves the last usable snapshot. Keystrokes query the current snapshot
-in-process. Results show the skill name and description, with exact name words ranked first.
-The vendored fuzzy matcher carries its [MIT notice](../../mods/fuzzy.LICENSE).
+in-process. Results show the skill name and description.
+
+Matching is token based and order-free. The query and each skill name split on spaces, dashes,
+colons, slashes, dots and underscores; each query word must start or appear inside some name word.
+`/full ship`, `/ship full`, `/full-ship` and `/sk:ship full` all find `sk:ship-full-detailed-workflow`.
+Ranking: exact name, then words matched, then prefix matches, then words in the same order, then the
+shorter name. One unmatched trailing word still lists the rest (`/full ship extra`). After an exact
+skill name, further words must start-match a name, so a sentence after `/verify` opens no menu.
+This follows VS Code's command palette
+([`matchesWords`](https://github.com/microsoft/vscode/blob/main/src/vs/base/common/filters.ts), word
+separators include `-`, `/`, `:`), [fzf](https://junegunn.github.io/fzf/search-syntax/) (space-separated
+terms, any order) and [Alfred](https://www.alfredapp.com/help/workflows/inputs/script-filter/)
+("Word matching - Any order").
 
 Canonical `mods/input-delivery.js` owns the ordered submission queue and failure recovery. A submitted
 snapshot keeps its recipient and attachments; it never owns the new editable draft. Local feedback

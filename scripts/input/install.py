@@ -15,7 +15,7 @@ from backend import input_state
 
 ROOT = Path(__file__).resolve().parents[2]
 MOD = "dark-night-input"
-HELPERS = ("input-target.js", "input-delivery.js", "skill-index.js", "fuzzy.js", "fuzzy.LICENSE", "styles.js")
+HELPERS = ("input-target.js", "input-delivery.js", "skill-index.js", "styles.js")
 BINARIES = {"clipboard": "Clipboard.swift", "font-metrics": "FontMetrics.swift"}
 
 
