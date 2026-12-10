@@ -31,3 +31,8 @@ DO merge a finished, tested change to `main` and deploy it to the live Herdr ins
 4. Delete the merged local branch.
 
 DO update this file in the same change whenever Simon asks for a change to how Herdr behaves or how this repo ships.
+
+## Agents sidebar guards
+
+- Stop signals only a stale shell task's own process group, led by a direct child of the agent's `claude`, and re-checks it right before the signal (`stopGroup`, `groupStillOwned` in `mods/background.js`). Keep both and their tests.
+- PR links ask `gh` at most once per branch per 5 min, a few per scan, one call at a time (`prLookupsDue`). Never poll per render.

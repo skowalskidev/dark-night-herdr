@@ -4,17 +4,24 @@
 // Private process inspection: only a process's executable name (ps comm) is read, never its arguments.
 
 export const STALE_MS = 30 * 60000;   // no progress for 30 min: the task is probably stuck
+export const STALE_ALERT_MS = STALE_MS + 60 * 60000;   // stale for over an hour: one toast
+export const ARCHIVE_MS = 24 * 3600000;   // finished over a day ago: out of the live list, into History
+export const HISTORY_KEEP_MS = 30 * 86400000;
+export const HISTORY_MAX = 200;
+export const UNDO_MS = 10000;   // a Stop waits this long, so Undo can still cancel it
+export const PR_TTL_MS = 5 * 60000;   // a branch's PR is asked of gh at most once per 5 min
+export const PR_LOOKUPS_PER_SCAN = 4;
 export const BUSY_CPU = 20;           // % of one core before a process earns a row
 export const MAX_PROCESSES = 3;
 
-// `ps -A -o pid=,ppid=,%cpu=,comm=` → [{ pid, ppid, cpu, name }]. comm is the executable path
+// `ps -A -o pid=,ppid=,pgid=,%cpu=,comm=` → [{ pid, ppid, pgid, cpu, name }]. comm is the executable path
 // (it may hold spaces, never arguments); the row keeps its last segment.
 export function parsePs(text) {
   const out = [];
   for (const line of (text ?? "").split("\n")) {
-    const m = /^\s*(\d+)\s+(\d+)\s+([\d.]+)\s+(.+?)\s*$/.exec(line);
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+([\d.]+)\s+(.+?)\s*$/.exec(line);
     if (!m) continue;
-    out.push({ pid: +m[1], ppid: +m[2], cpu: +m[3], name: m[4].split("/").pop() });
+    out.push({ pid: +m[1], ppid: +m[2], pgid: +m[3], cpu: +m[4], name: m[5].split("/").pop() });
   }
   return out;
 }
@@ -173,10 +180,120 @@ export function backgroundItems(records, times, now, where, seen = {}) {
       state: r?.state ?? "idle",
       phase: !working ? "finished" : wait ? "queued" : stale ? "stale" : "working",
       wait,
+      holders,
       born: time?.born ?? null,
       changed: time?.changed ?? null,
       stale,
     });
   }
   return items.sort((x, y) => (x.kind === y.kind ? 0 : x.kind === "agent" ? -1 : 1) || (x.born ?? Infinity) - (y.born ?? Infinity));
+}
+
+// When a finished task finished: its file's last change (the last output line), else when it started.
+export const finishedAt = (i) => i.changed ?? i.born ?? null;
+
+// Finished tasks: the last day's stay in the live "N finished" row; older ones go to History only.
+export function splitFinished(items, now) {
+  const recent = [], archived = [];
+  for (const i of items ?? []) {
+    if (i.phase !== "finished") continue;
+    const at = finishedAt(i);
+    (at !== null && now - at > ARCHIVE_MS ? archived : recent).push(i);
+  }
+  return { recent, archived };
+}
+
+// History entries (newest first): what was kept, plus each agent's archived tasks, by agent:id. Entries
+// stay after their agent ends (the records go with it) and drop after HISTORY_KEEP_MS or past HISTORY_MAX.
+export function mergeHistory(kept, fresh, now) {
+  const byKey = new Map();
+  for (const e of Array.isArray(kept) ? kept : []) if (e && typeof e.key === "string" && Number.isFinite(e.finished)) byKey.set(e.key, e);
+  for (const e of fresh ?? []) byKey.set(e.key, e);
+  return [...byKey.values()].filter((e) => now - e.finished <= HISTORY_KEEP_MS)
+    .sort((a, b) => b.finished - a.finished).slice(0, HISTORY_MAX);
+}
+
+// The process group a Stop may signal: the task's own group, led by the shell Claude Code started for it
+// (a direct child of the agent's claude process, in a group of its own). Never the claude process's group,
+// never a group led by something outside the agent's tree. Only a stale shell task has one.
+export function stopGroup(item, procs, claudePid) {
+  if (item?.kind !== "shell" || item.phase !== "stale" || !item.holders?.length || !claudePid) return null;
+  const byPid = new Map((procs ?? []).map((p) => [p.pid, p]));
+  const claude = byPid.get(claudePid);
+  if (!claude) return null;
+  for (const pid of item.holders) {
+    let p = byPid.get(pid);
+    for (let hops = 0; p && p.ppid !== claudePid && hops < 64; hops++) p = byPid.get(p.ppid);
+    if (!p || p.ppid !== claudePid) continue;
+    if (p.pgid !== p.pid || p.pgid === claude.pgid) continue;
+    return { pgid: p.pgid, leader: p.pid, name: p.name, claude: claudePid };
+  }
+  return null;
+}
+
+// Right before the signal: the leader still runs, under the same claude, as the same program, leading
+// the same group. A pid reused in the 10 s of Undo fails this.
+export function groupStillOwned(target, procs) {
+  const p = (procs ?? []).find((x) => x.pid === target?.leader);
+  return Boolean(p && p.ppid === target.claude && p.pgid === target.pgid && p.pid === target.pgid && p.name === target.name);
+}
+
+// Stale for over an hour and not yet announced → [{ key, address, item }]. `sent`: { key: ms }.
+export function dueStaleAlerts(work, sent, now) {
+  const due = [];
+  for (const [address, w] of work ?? []) {
+    for (const item of w.items ?? []) {
+      const key = `${address}:${item.id}`;
+      if (item.phase === "stale" && item.changed && now - item.changed > STALE_ALERT_MS && !(key in (sent ?? {}))) due.push({ key, address, item });
+    }
+  }
+  return due;
+}
+
+// The branch a worker's PR lives on; none for a default branch or a detached head.
+export const prBranch = (branch) => (branch && !/^(?:main|master|HEAD)$/.test(branch) ? branch : null);
+
+// A PR number a worker's name gives ("pr-1923-ship", "pr1743", "#1966"), else null.
+export function prNumberIn(name) {
+  const m = /(?:^|[^a-z0-9])(?:pr[-_ ]?#?|#)(\d{1,6})(?!\d)/i.exec(name ?? "");
+  return m ? +m[1] : null;
+}
+
+// The gh question for a worker: its branch's PR (`pr list --head`), else, on a default branch or with no
+// branch known (a sub-agent runs from the main checkout), the PR its name gives (`pr view`). Either way the
+// row shows only what gh confirms open or merged. → { key, cwd, args } or null.
+export function prQuery({ cwd, branch, name }) {
+  if (!cwd) return null;
+  const json = ["--json", "number,state,url,isDraft"];
+  const b = prBranch(branch);
+  if (b) return { key: `${cwd}\u0000b:${b}`, cwd, args: ["pr", "list", "--head", b, "--state", "all", ...json, "--limit", "5"] };
+  const n = prNumberIn(name);
+  return n ? { key: `${cwd}\u0000#${n}`, cwd, args: ["pr", "view", String(n), ...json] } : null;
+}
+
+// `gh pr list --head <branch> --state all --json number,state,url,isDraft` → { number, url, state } for the
+// open PR, else the newest merged one; closed-unmerged PRs are not shown. state: open, draft or merged.
+export function pickPr(text) {
+  let rows;
+  try { rows = JSON.parse(text); } catch { return null; }
+  if (rows && typeof rows === "object" && !Array.isArray(rows) && "number" in rows) rows = [rows];   // gh pr view
+  if (!Array.isArray(rows)) return null;
+  const ok = rows.filter((r) => Number.isInteger(r?.number) && (r.state === "OPEN" || r.state === "MERGED")
+    && typeof r.url === "string" && r.url.startsWith("https://github.com/"));
+  const pick = ok.find((r) => r.state === "OPEN") ?? ok.sort((a, b) => b.number - a.number)[0];
+  if (!pick) return null;
+  return { number: pick.number, url: pick.url, state: pick.state === "MERGED" ? "merged" : pick.isDraft ? "draft" : "open" };
+}
+
+// Which branches to ask gh about now: missing or older than the TTL, not already asked, at most `max`.
+export function prLookupsDue(wanted, cache, now, { ttl = PR_TTL_MS, max = PR_LOOKUPS_PER_SCAN } = {}) {
+  const due = [];
+  for (const w of wanted ?? []) {
+    const c = cache.get(w.key);
+    if (c && (c.pending || now - c.at < ttl)) continue;
+    if (due.some((d) => d.key === w.key)) continue;
+    due.push(w);
+    if (due.length >= max) break;
+  }
+  return due;
 }
