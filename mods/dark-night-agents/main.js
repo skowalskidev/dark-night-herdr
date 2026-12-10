@@ -118,7 +118,7 @@ function stored(key, fallback) {
 }
 
 // GitHub's PR colours: open green, draft grey, merged purple (the theme's sage and lilac).
-const prColor = (t, state) => (state === "merged" ? t.ansi?.[5] : state === "open" ? t.ansi?.[2] : null) ?? t.dim;
+const prColor = (t, state) => (state === "merged" ? t.ansi5 : state === "open" ? t.ansi2 : null) ?? t.dim;
 // "#N" in the PR's state colour, as GitHub writes a PR reference; a click opens it in the browser.
 const prLink = (t, address, pr) => div()
   .id(`pr-${address}`)
