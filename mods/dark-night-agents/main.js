@@ -5,7 +5,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, watchFolder, readTextFile, home, appHome, exec, hc, checking } from "herdr";
 import { roleFor, followRoles, roleIndex } from "./roles.js";
 import { attentionGlyph, machineOf, needsAttention, statusColor, summarize, workerStatus, styleRow, selectedAgent } from "./sidebar.js";
-import { backgroundItems, busyProcesses, claudeProcesses, loadLevel, parseLoad, parsePs, parseStat, recordFile } from "./background.js";
+import { backgroundItems, busyProcesses, claudeProcesses, loadLevel, parseHolders, parseLoad, parsePs, parseStat, parseWaits, recordFile } from "./background.js";
 
 // Agent roles get the remote cloud's treatment (see dark-night-spaces): role colour + icon, from the config's one source.
 let roles = [];   // set by followRoles from init
@@ -125,6 +125,7 @@ export default class Agents extends View {
     // Background work and machine load: ps, sysctl and `hc get`, gently, only while the window shows.
     this.work = new Map();
     this.sessions = new Map();
+    this.openFinished = new Set();   // agents whose finished background tasks are unfolded
     cx.timer.every(10000, (cx) => this.scan(cx));
     this.scan(cx);
   }
@@ -154,8 +155,19 @@ export default class Agents extends View {
         }
         const files = found.flatMap((f) => (f.where ? Object.keys(f.records).filter((id) => /^[ab]/.test(id)).map((id) => recordFile(id, f.where)) : []));
         const times = files.length ? parseStat((await exec("stat", ["-f", "%B %m %N", ...files])).stdout) : new Map();
+        // Which shell output files a process still holds (pids only), and the wait beacons processes publish
+        // (bin/wait_beacon.py in the agent config): finished, queued and stale come from these.
+        const shells = files.filter((f) => f.endsWith(".output") && times.has(f));
+        let holders = null;
+        if (shells.length) {
+          const got = await exec("lsof", ["-w", "-F", "pn", ...shells]);
+          // lsof exits 1 when some files are open by nobody; only an empty answer with an error is unreadable.
+          holders = got.stdout || got.code === 1 ? parseHolders(got.stdout) : null;
+        }
         const now = Date.now();
-        this.work = new Map(found.map((f) => [f.address, { items: backgroundItems(f.records, times, now, f.where), busy: f.busy }]));
+        const beacons = await exec("find", [`${home()}/.local/state/herdr/waits`, "-maxdepth", "1", "-name", "*.json", "-exec", "cat", "{}", "+"]);
+        const seen = { holders, procs, waits: parseWaits(beacons.stdout, now, procs) };
+        this.work = new Map(found.map((f) => [f.address, { items: backgroundItems(f.records, times, now, f.where, seen), busy: f.busy }]));
         cx.notify();
       } catch {
         // A failed read keeps the last picture; the next tick tries again.
@@ -189,19 +201,45 @@ export default class Agents extends View {
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(text))
       .children(right);
     const age = (ms) => div().flex_none().text_size(11).text_color(t.dim).child(duration(ms));
-    const items = w.items.map((i) => {
+    const badge = (color, text) => div().flex_none().px(5).h(16).rounded(4).bg(color + "26").text_size(10.5)
+      .text_color(color).flex().items_center().child(text);
+    const kindOf = (i) => (i.kind === "agent" ? "Background subagent" : "Background shell");
+    const itemRow = (i) => {
       const icon = svg(`mods/workspace-chrome/${i.kind === "agent" ? "layers" : "terminal"}.svg`).size(12).flex_none().text_color(t.dim);
       const right = [];
-      if (i.stale) right.push(div().flex_none().px(5).h(16).rounded(4).bg(statusColor(t, "blocked") + "26").text_size(10.5)
-        .text_color(statusColor(t, "blocked")).flex().items_center().child(`stale ${duration(now - i.changed)}`));
+      if (i.phase === "stale") right.push(badge(statusColor(t, "blocked"), `stale ${duration(now - i.changed)}`));
+      if (i.phase === "queued") right.push(badge(t.dim, "queued"));
       if (i.born) right.push(age(now - i.born));
-      right.push(i.state === "working" && !i.stale
+      right.push(i.phase === "working"
         ? svg("mods/workspace-chrome/spinner.svg").size(11).mx(1).flex_none().text_color(statusColor(t, "working")).spin(900)
-        : div().size(7).mx(3).flex_none().rounded(4).border(1.5).border_color(t.dim));
-      const kind = i.kind === "agent" ? "Background subagent" : "Background shell";
-      const tip = i.stale ? `${kind}: no progress for ${duration(now - i.changed)}` : i.changed ? `${kind}: last progress ${duration(now - i.changed)} ago` : kind;
-      return line(`bg-${a.address}-${i.id}`, icon, i.title, right, tip);
-    });
+        : i.phase === "finished"
+          ? div().size(7).mx(3).flex_none().rounded(4).bg(t.dim)
+          : div().size(7).mx(3).flex_none().rounded(4).border(1.5).border_color(t.dim));
+      const kind = kindOf(i);
+      const tip = i.phase === "queued" ? `${kind}: queued, ${i.wait.reason || "waiting on purpose"}${i.wait.since ? ` (waiting ${duration(now - i.wait.since)})` : ""}`
+        : i.phase === "stale" ? `${kind}: no heartbeat and no progress for ${duration(now - i.changed)}`
+        : i.phase === "finished" ? `${kind}: finished${i.changed ? ` ${duration(now - i.changed)} ago` : ""}`
+        : i.changed ? `${kind}: last progress ${duration(now - i.changed)} ago` : kind;
+      const text = i.phase === "queued" && i.wait.reason ? `${i.title} \u00b7 ${i.wait.reason}` : i.title;
+      return line(`bg-${a.address}-${i.id}`, icon, text, right, tip);
+    };
+    // Live tasks stay listed; finished ones fold into one "N finished" row, like a CI run list's completed jobs.
+    const live = w.items.filter((i) => i.phase !== "finished");
+    const done = w.items.filter((i) => i.phase === "finished");
+    const items = live.map(itemRow);
+    if (done.length) {
+      const open = this.openFinished.has(a.address);
+      items.push(line(`bg-${a.address}-finished`,
+        svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none().text_color(t.dim),
+        `${done.length} finished`, [], open ? "Hide finished background tasks" : "Show finished background tasks")
+        .cursor_pointer()
+        .on_click((_e, cx) => {
+          cx.stop_propagation();
+          open ? this.openFinished.delete(a.address) : this.openFinished.add(a.address);
+          cx.notify();
+        }));
+      if (open) items.push(...done.map(itemRow));
+    }
     const busy = w.busy.top.map((p) => line(`cpu-${a.address}-${p.pid}`,
       svg("mods/workspace-chrome/server.svg").size(12).flex_none().text_color(t.dim), p.name,
       [div().flex_none().text_size(11).font_medium().text_color(p.cpu >= 100 ? statusColor(t, "blocked") : t.dim).child(`${p.cpu}%`)],
@@ -211,7 +249,9 @@ export default class Agents extends View {
 
   workCount(a) {
     const w = this.work.get(a.address);
-    return w ? { items: w.items.length, stale: w.items.filter((i) => i.stale).length, cpu: w.busy.total } : { items: 0, stale: 0, cpu: 0 };
+    if (!w) return { items: 0, stale: 0, queued: 0, cpu: 0 };
+    const live = w.items.filter((i) => i.phase !== "finished");
+    return { items: live.length, stale: live.filter((i) => i.phase === "stale").length, queued: live.filter((i) => i.phase === "queued").length, cpu: w.busy.total };
   }
 
   // Stamps agents whose state changed. Done and idle count as one: looking at a
@@ -425,7 +465,7 @@ export default class Agents extends View {
     const workCounts = (a) => {
       const c = this.workCount(a);
       return h_flex().flex_none().gap(4).items_center()
-        .tooltip(`${c.items} background task${c.items === 1 ? "" : "s"}${c.stale ? `, ${c.stale} with no progress for 30 min` : ""}. This agent's processes use ${c.cpu}% CPU.`)
+        .tooltip(`${c.items} background task${c.items === 1 ? "" : "s"} running${c.queued ? `, ${c.queued} queued` : ""}${c.stale ? `, ${c.stale} with no heartbeat or progress for 30 min` : ""}. This agent's processes use ${c.cpu}% CPU.`)
         .when(c.items > 0, (el) => el.child(h_flex().gap(2).items_center().text_color(c.stale ? statusColor(t, "blocked") : t.dim)
           .child(svg("mods/workspace-chrome/layers.svg").size(11).flex_none()).child(String(c.items))))
         .when(c.cpu >= 100, (el) => el.child(div().text_color(statusColor(t, "blocked")).child(`${c.cpu}%`)));

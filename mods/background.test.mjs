@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { backgroundItems, busyProcesses, claudeProcesses, descendants, loadLevel, parseLoad, parsePs, parseStat, projectFolder, recordFile, recordTitle, STALE_MS } from "./background.js";
+import { backgroundItems, busyProcesses, claudeProcesses, descendants, loadLevel, parseHolders, parseLoad, parsePs, parseStat, parseWaits, projectFolder, recordFile, recordTitle, STALE_MS } from "./background.js";
 
 const PS = `
   950     1   0.0 /Applications/Herdr.app/Contents/MacOS/herdr-core
@@ -80,4 +80,53 @@ test("items: subagents first, oldest first, stale after 30 min without progress"
   assert.deepEqual(items.map((i) => [i.id, i.stale]), [["a1", true], ["a2", false], ["b1", true], ["b9", false]]);
   assert.equal(items[1].born, now - 3600000);
   assert.equal(items[3].born, null);
+});
+
+test("lsof holders: pids per file, a file nobody holds is absent", () => {
+  const h = parseHolders("p10\nn/t/b1.output\np11\nn/t/b1.output\nn/t/b2.output\n");
+  assert.deepEqual(h.get("/t/b1.output"), [10, 11]);
+  assert.deepEqual(h.get("/t/b2.output"), [11]);
+  assert.equal(h.get("/t/b3.output"), undefined);
+});
+
+test("wait beacons: live only while the pid runs and the beat is fresh", () => {
+  const now = 1_000_000_000;
+  const procs = [{ pid: 7 }, { pid: 8 }];
+  const text = [
+    JSON.stringify({ v: 1, pid: 7, what: "config suite", reason: "heavy slot 1 held by ab12", since: now / 1000 - 600, beat: now / 1000 - 100, every: 180 }),
+    JSON.stringify({ v: 1, pid: 8, what: "old", reason: "x", beat: now / 1000 - 500, every: 180 }),
+    JSON.stringify({ v: 1, pid: 9, what: "gone", reason: "x", beat: now / 1000, every: 60 }),
+    "not json",
+  ].join("\n");
+  const w = parseWaits(text, now, procs);
+  assert.deepEqual([...w.keys()], [7]);
+  assert.equal(w.get(7).reason, "heavy slot 1 held by ab12");
+  assert.equal(w.get(7).since, now - 600000);
+});
+
+test("phases: finished, queued with its reason, stale only with no heartbeat and no progress", () => {
+  const now = 10 * 3600000;
+  const where = { home: "/h", uid: 501, cwd: "/p", session: "s" };
+  const f = (id) => `/private/tmp/claude-501/-p/s/tasks/${id}.output`;
+  const old = (now - 2 * 3600000) / 1000;
+  const times = parseStat(["b1", "b2", "b3", "b4"].map((id) => `${old} ${old} ${f(id)}`).join("\n"));
+  const procs = parsePs(" 100 1 0.0 zsh\n 101 100 0.0 Python\n 102 101 0.0 Python\n 200 1 0.0 zsh\n 400 1 0.0 zsh\n");
+  const holders = parseHolders(`p100\nn${f("b1")}\np200\nn${f("b2")}\np400\nn${f("b4")}\n`);
+  const waits = parseWaits(JSON.stringify({ pid: 102, what: "config suite", reason: "heavy slot 1 held by ab12", beat: now / 1000, every: 180 }), now, procs);
+  const items = backgroundItems({
+    b1: { state: "working", title: "Land the config change" },
+    b2: { state: "working", title: "Wait for CI" },
+    b3: { state: "working", title: "Exited helper" },
+    b4: { state: "done", title: "Done" },
+  }, times, now, where, { holders, procs, waits });
+  const by = Object.fromEntries(items.map((i) => [i.id, i]));
+  assert.equal(by.b1.phase, "queued");
+  assert.equal(by.b1.wait.reason, "heavy slot 1 held by ab12");
+  assert.equal(by.b1.stale, false);
+  assert.equal(by.b2.phase, "stale");
+  assert.equal(by.b3.phase, "finished", "no process holds its output: the shell exited");
+  assert.equal(by.b4.phase, "finished");
+  // lsof unreadable: never call a working shell finished.
+  const blind = backgroundItems({ b3: { state: "working", title: "x" } }, times, now, where, { holders: null, procs, waits });
+  assert.equal(blind[0].phase, "stale");
 });
