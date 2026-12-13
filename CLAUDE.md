@@ -14,6 +14,7 @@ DO merge a finished, tested change to `main` and deploy it to the live Herdr ins
    python3 scripts/settings.test.py
    python3 scripts/readme-check.test.py
    python3 scripts/readme-check.py
+   python3 scripts/features.test.py
    python3 scripts/features.py --check
    ```
 
@@ -45,6 +46,23 @@ window and never the live Herdr: `scripts/workspace.sh` (`preview.png`), `--imag
 `scripts/readme-check.py` fails a branch that changes `mods/`, `layouts/`, `themes/`, `extras/`,
 `scripts/install.sh` or `scripts/input/` without touching `README.md` or a preview. When the README and
 previews truly stay right, add a commit message line `README: unchanged, <why>`.
+
+## Refresh previews from seed
+
+DO retake every workspace preview with one command; it seeds every scenario into a throwaway window (stand-in
+home, agents, repos, `gh`, profile command, skills, background-task files) and never touches the live Herdr:
+
+```sh
+bash scripts/workspace.sh --all
+```
+
+Expect `wrote <path>` for `preview.png`, `preview-images.png`, `preview-files.png`, `preview-tasks.png` and
+`preview-skills.png`, exit 0. It needs the Mac unlocked (a locked screen stops it at once). Open each image and check what README.md's "What each preview shows" table maps
+to it is visible and not clipped.
+
+DO make a change that adds a visible feature add its seed stub (in `scripts/workspace.sh` or a
+`scripts/demo-*.sh` it calls), a row in that table and a preview showing it, in the same PR.
+`scripts/features.py --check` fails when a part of the README feature list has no row there.
 
 DO update this file in the same change whenever Simon asks for a change to how Herdr behaves or how this repo ships.
 

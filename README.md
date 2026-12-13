@@ -2,16 +2,17 @@
 
 <!-- features -->
 Herdr on pure black, built around one Orchestrator agent.  
-• Orchestrator first: one agent manages every other agent and space.  
+• Orchestrator first: one agent runs every other agent and space.  
 • Message field: image thumbnails, file chips, skills by words in any order, a Send button.  
-• Background work: each agent's subagents, shells and busy processes, with Stop and Undo.  
+• Background work: subagents, shells, busy processes, Stop and Undo.  
 • PR links and a Load badge.  
 • Pure black theme: pastel colours, JetBrains Mono.  
 • Team section: Orchestrator (crown) and Reviewer (eye) on top.  
-• Agent counts, remote tags, no focus rings.
+• Profile sections, agent counts, remote tags, no focus rings.
 <!-- /features -->
 
-![Dark Night in Herdr: spaces, agents and a coding agent's pane](preview.png)
+![Dark Night in Herdr: spaces under Acme and Client sections, agents with PR links, a coding agent's pane](preview.png)  
+Spaces sit under a section per profile (Acme, Client) when `profile_command` is set; worker rows link their PRs.
 
 ![The message field holding three pasted images as thumbnails](preview-images.png)  
 Images pasted into the message field show as thumbnails; hover one for a larger view.
@@ -21,7 +22,11 @@ Any other file shows as a chip with its type icon and size.
 
 ![The Orchestrator's background subagents and shells under it in the sidebar, beside the Load badge](preview-tasks.png)  
 Each agent's background subagents and shells sit under it, finished ones folded into one row, then its
-busiest processes. The **Load** badge beside Agents compares the load with the core count.
+busiest processes. A stale shell shows **Stop**, a waiting one **queued** with its reason. The **Load** badge
+beside Agents compares the load with the core count.
+
+![The message field's skill menu listing skills that match two words in any order](preview-skills.png)  
+A slash then words in any order lists the matching skills.
 
 ## Install with an AI agent
 
@@ -41,7 +46,8 @@ checks the result. [AGENTS.md](AGENTS.md) has every step.
 | Theme | `themes/dark-night.json` | Black background, pastel ANSI colours, accents for remote spaces and agent roles |
 | Layout | `layouts/dark-night.json`, `extras/settings.json` | Herdr's main layout with agents above spaces, JetBrains Mono 13, weight 500, line height 1.2 |
 | Inline input | `mods/dark-night-input/` | Press Cmd+Shift+J to focus the message field below the active terminal. Type a slash after whitespace to choose a skill. |
-| Role marks | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch`, `mods/roles.js`, `agent-roles.example.json` | The Orchestrator space gets a gold crown, the Reviewer a violet eye, and both sit in a **Team** section at the top of Agents whatever their status |
+| Role marks | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch`, `mods/roles.js`, `agent-roles.example.json` | The Orchestrator space gets a gold crown, the Reviewer a violet eye, and both sit in a **Team** section at the top of Agents whatever their status. A profile's own role spaces (`Acme Orchestrator`, `Client Reviewer`) count too |
+| Profile sections | `mods/dark-night-spaces.patch`, `mods/profiles.js` | With `profile_command` in `settings.json`, this computer's spaces sit under a labelled, foldable section per profile. See [Profile sections](#profile-sections) |
 | Remote tags | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch` | Spaces and agents on another machine get a blue cloud and the machine name |
 | Background work | `mods/dark-night-agents.patch`, `mods/background.js` | Under each local agent: its Claude Code background subagents and shells, its busiest processes and a PR link; a **Load** badge beside Agents. See [The Agents sidebar](#the-agents-sidebar) |
 | Notifications | Herdr’s shipped `toast` mod and bundled sounds | Native notifications for agents, without custom filtering or replacement sound playback |
@@ -90,6 +96,24 @@ first lines, click to show it in Finder. Use × to remove an attachment.
 The next draft remains editable during delivery. If delivery is unconfirmed, the affected drafts
 return for review. [Input implementation and verification](scripts/input/README.md).
 
+## Profile sections
+
+If you work for several companies or clients from one window, the Spaces list can group this computer's spaces
+by profile, one labelled section each. Add a command to `~/.config/herdr-app/settings.json`:
+
+```json
+"profile_command": "python3 ~/bin/profile.py --cwd {folder}"
+```
+
+Herdr runs it through `sh` for each space's folder (`{folder}` becomes that folder, already quoted: leave it
+unquoted). It prints one line, `name<TAB>label<TAB>class` (for example `acme`, `Acme`, `work`), and exits 0.
+Each folder is asked once, then again only when the spaces mod would look at its git (a `cd`, a finished
+command, a commit), six at a time and at most 5 s each. Remote spaces are never asked.
+
+Sections show only when more than one profile is present. Spaces whose command fails or prints nothing go last,
+under a rule instead of a header. Click a section's header to fold it; the folded state is kept. Without the
+key, or when the command fails everywhere, the list is exactly as before.
+
 ## The Agents sidebar
 
 Under each local agent, one row per Claude Code background subagent or shell, with its age:
@@ -107,6 +131,32 @@ Below the tasks, the agent's busiest processes with their CPU %. A worker whose 
 (`pr-123-ship`), has an open or merged PR shows **#N** in GitHub's colours and links to it (gh, each branch
 at most once per 5 min). The **Load** badge compares the 1-minute load average with the core count. The
 sidebar reads process names only, never their arguments.
+
+## What each preview shows
+
+Each phrase of the feature list above and the preview that shows it. `scripts/features.py --check` fails when a
+part of the list has no row here, or a row's image is missing from this README.
+
+| Feature | Preview | Seeded by |
+|---|---|---|
+| Orchestrator first | `preview.png` | stand-in agents and `hc run` children |
+| image thumbnails | `preview-images.png` | `scripts/demo-images/` pasted |
+| file chips | `preview-files.png` | `scripts/demo-files/` pasted |
+| skills by words in any order | `preview-skills.png` | stand-in skills under the stand-in home |
+| Send button | `preview.png` | none: always shown |
+| subagents | `preview-tasks.png` | `scripts/demo-tasks.sh` records and transcripts |
+| shells | `preview-tasks.png` | `scripts/demo-tasks.sh` records and held output files |
+| busy processes | `preview-tasks.png` | `tile-render` spinning one core |
+| Stop and Undo | `preview-tasks.png` | a stale held shell output (Stop; Undo shows after a click) |
+| PR links | `preview.png` | `scripts/demo-gh.sh` (open, draft, merged) |
+| Load badge | `preview.png`, `preview-tasks.png` | the machine's real load |
+| Pure black theme | `preview.png` | none |
+| JetBrains Mono | `preview.png` | none |
+| Team section | `preview.png` | `Orchestrator` and `Client Reviewer` spaces |
+| Profile sections | `preview.png` | `scripts/demo-profile.sh` (Acme, Client) |
+| agent counts | `preview.png` | stand-in agents |
+| remote tags | `preview.png` | the stand-in machine `cloud-box` |
+| no focus rings | `preview.png` | none |
 
 ## Palette
 
@@ -127,6 +177,8 @@ scripts/workspace.sh    # retake preview.png: installs from this repo into a thr
 scripts/workspace.sh --images   # retake preview-images.png: the same window, three images pasted
 scripts/workspace.sh --files    # retake preview-files.png: an image and two other files pasted
 scripts/workspace.sh --tasks    # retake preview-tasks.png: stand-in background work under the Orchestrator
+scripts/workspace.sh --skills   # retake preview-skills.png: the skill menu for two words in any order
+scripts/workspace.sh --all      # retake every workspace preview above, one mode after another
 scripts/readme-check.py         # fail a branch that changes what users see without README.md or a preview
 ```
 
@@ -136,12 +188,16 @@ work. `workspace.sh` also uses a stand-in home with neutral repos and worktrees,
 `claude` with hc-run children, and frames Herdr's own render in the window's macOS chrome
 (`scripts/window.swift`). Before shooting, `scripts/settle.py` waits until the terminal keeps its pane's
 size for 1 s, the stand-in has drawn at that width and the agent icons have loaded (30 s, then it fails).
-With `--tasks` the Orchestrator's stand-in also runs `scripts/demo-tasks.sh`: stand-in background records and
-one busy process, with no files written. With `--images` it pastes `scripts/demo-images/` (with `--files`, one
+Every mode seeds what the sidebar reads, with no network and nothing of yours: a stand-in `gh`
+(`scripts/demo-gh.sh`) answers the PR lookups with an open, a draft and a merged PR, and `profile_command` runs
+`scripts/demo-profile.sh` (Acme, Client). With `--tasks` the Orchestrator's stand-in also runs
+`scripts/demo-tasks.sh`: stand-in background records with seeded session, transcript, output and wait-beacon
+files (working, stale with Stop, queued, finished) and one busy process. With `--skills` it seeds stand-in skills. With `--images` it pastes `scripts/demo-images/` (with `--files`, one
 image and `scripts/demo-files/`) into the message field from its own named pasteboard (never your clipboard).
-`--images`, `--files` and `--tasks` bring the window to the front once, which needs the Automation permission
+Every mode brings the window to the front once, which needs the Automation permission
 for System Events.
-Both need Herdr on macOS; `workspace.sh` also needs swiftc and screen recording allowed for your terminal. `node mods/roles.test.mjs` tests the role rules.
+Both need Herdr on macOS; `workspace.sh` also needs swiftc, screen recording allowed for your terminal and an
+unlocked screen (it stops at once when the screen is locked). `node mods/roles.test.mjs` tests the role rules.
 
 The installer removes only the old theme-owned silent sound paths; other alert preferences remain unchanged.
 

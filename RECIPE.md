@@ -1,13 +1,13 @@
 # Dark Night
 
 Herdr on pure black, built around one Orchestrator agent.  
-• Orchestrator first: one agent manages every other agent and space.  
+• Orchestrator first: one agent runs every other agent and space.  
 • Message field: image thumbnails, file chips, skills by words in any order, a Send button.  
-• Background work: each agent's subagents, shells and busy processes, with Stop and Undo.  
+• Background work: subagents, shells, busy processes, Stop and Undo.  
 • PR links and a Load badge.  
 • Pure black theme: pastel colours, JetBrains Mono.  
 • Team section: Orchestrator (crown) and Reviewer (eye) on top.  
-• Agent counts, remote tags, no focus rings.
+• Profile sections, agent counts, remote tags, no focus rings.
 
 ![Dark Night](preview.png)
 
@@ -108,8 +108,8 @@ pastels (rose `#dc8c95`, sage `#a6bd91`, sand `#d8be87`, steel `#96b2d7`, lilac 
   layout root and in `settings.json`.
 - Herdr rejects imports and symlinks resolving outside the mod directory. The installer materializes `mods/roles.js` and `mods/sidebar.js` as ordinary files in both runtime mods. For manual folder installs, copy with symlinks dereferenced (e.g. `cp -RL`). Edit the canonical modules rather than installed copies.
 - Notifications belong to Herdr. The look adds no toast mod or sound playback.
-- A role is an exact space-name match (`Orchestrator`, not `orchestrator`). Sub-agents in a role space
-  are workers.
+- A role is a space-name match (`Orchestrator`, not `orchestrator`), exact or after a prefix and one space
+  (`Acme Orchestrator`, not `Orchestrator notes`). Sub-agents in a role space are workers.
 - The native message field follows the active terminal’s font settings and device-pixel row and cell dimensions.
 - `mod.clone` refuses a folder that already exists: clone first, then add the icons.
 - Herdr's `hc` and `git` calls in the spaces mod run for real, even during `herdr-app check`.

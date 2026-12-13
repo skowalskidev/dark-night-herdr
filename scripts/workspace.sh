@@ -12,23 +12,37 @@
 # Needs Herdr (herdr-app) on macOS, swiftc (Xcode command line tools), and screen recording allowed for
 # the terminal running it.
 # With --images it writes preview-images.png instead: the same workspace with a message and three sample
-# night-sky images (scripts/demo-images/) pasted into the message field from a private named pasteboard,
-# Herdr comes to the front for it (System Events, so the terminal needs the Automation permission): the
-# field takes focus, and so a paste, only in the window in front.
+# night-sky images (scripts/demo-images/) pasted into the message field from a private named pasteboard.
 # With --files it writes preview-files.png: the same, with one image and two other files (scripts/demo-files/)
 # pasted, so the field shows a thumbnail and two file chips.
 # With --tasks it writes preview-tasks.png: the Orchestrator's stand-in also runs scripts/demo-tasks.sh, so its
-# background subagents and shells (working, and two finished) and a busy process show under it, beside the
-# Load badge (the machine's real load). The window comes to the front, as with --images: the sidebar scans only while it shows.
-# Usage: scripts/workspace.sh [--images | --files | --tasks]
+# background subagents and shells and a busy process show under it, beside the Load badge (the machine's real
+# load). Its seeded files make one shell stale (with Stop), one queued (a wait beacon) and two finished.
+# With --skills it writes preview-skills.png: a message with a slash and two words in the field, so the skill
+# menu shows the stand-in skills seeded under the stand-in home that match them in any order.
+# With --all it runs every mode above, one after another, and so retakes every workspace preview.
+# Every mode seeds the rest with stubs, never your data: a stand-in `gh` (scripts/demo-gh.sh) answers the PR
+# lookups (open, draft and merged), and settings.json's profile_command runs scripts/demo-profile.sh, so the
+# spaces sit under Acme and Client sections and "Client Reviewer" is a profile's own role space.
+# Every mode brings the window to the front once, which needs the Automation permission for System Events.
+# Usage: scripts/workspace.sh [--images | --files | --tasks | --skills | --all]
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-images="" tasks="" mode=""
+# A locked screen hides every window: the sidebar stops scanning (no PR links, background work or Load) and
+# screencapture cannot read the window, so the run would only time out.
+if ioreg -n Root -d1 -a 2>/dev/null | grep -A1 CGSSessionScreenIsLocked | grep -q '<true/>'; then
+  echo "workspace: this Mac's screen is locked; unlock it and run again" >&2; exit 1
+fi
+images="" tasks="" skills="" mode=""
 case "${1:-}" in
   "") ;;
   --images|--files) images=1 mode="-${1#--}" ;;
   --tasks) tasks=1 mode="-tasks" ;;
-  *) echo "usage: scripts/workspace.sh [--images | --files | --tasks]" >&2; exit 2 ;;
+  --skills) skills=1 mode="-skills" ;;
+  --all)
+    for m in "" --images --files --tasks --skills; do bash "$0" $m || { echo "workspace: ${m:-the default mode} failed" >&2; exit 1; }; done
+    exit 0 ;;
+  *) echo "usage: scripts/workspace.sh [--images | --files | --tasks | --skills | --all]" >&2; exit 2 ;;
 esac
 out="$root/preview$mode.png"
 agent="$root/scripts/demo-agent.sh"
@@ -37,22 +51,34 @@ real_home="$HOME"
 fake="$(cd -P "$home" && pwd)/h"   # resolved, so Herdr shortens paths under it to ~
 export HERDR_APP_HOME="$home" HC_SESSION="dnw$$" HOME="$fake" PATH="$fake/bin:$PATH"
 remote="dnwr$$" app_pid="" board="dnw-paste-$$"
+repo="$fake/dev/night-owl" trees="$fake/.herdr/worktrees/night-owl"
+# The --tasks shells' output files sit where Claude Code keeps them: this run's own folder there.
+outputs="/private/tmp/claude-$(id -u)/$(printf %s "$repo" | sed 's/[^A-Za-z0-9]/-/g')"
+export DEMO_GH_LOG="$home/gh.log"
 cleanup() {
   [ -x "${tool:-}" ] && "$tool" paste "$board" --text "" 2>/dev/null || true
   hc machine rm cloud-box >/dev/null 2>&1 || true
   HC_SESSION="$remote" hc server stop >/dev/null 2>&1 || true
   [ -n "$app_pid" ] && kill "$app_pid" 2>/dev/null || true
   hc server stop >/dev/null 2>&1 || true
-  rm -rf "$home"
+  rm -rf "$home" "$outputs"
 }
 trap cleanup EXIT
 trap 'exit 143' TERM INT HUP   # a stopped run still cleans up
 
 tool="$home/window"   # scripts/window.swift, compiled once: window id, icon count, chrome
 swiftc -O -o "$tool" "$root/scripts/window.swift" 2>"$home/swiftc.log" || { echo "workspace-shot: scripts/window.swift did not compile:" >&2; cat "$home/swiftc.log" >&2; exit 1; }
-printf '{}\n' > "$home/settings.json"
+# The profile sections: settings.json's profile_command runs the stand-in, given each space's folder as $1.
+python3 -c 'import json,sys; print(json.dumps({"profile_command": "/bin/sh " + sys.argv[1] + " {folder}"}))' \
+  "'$root/scripts/demo-profile.sh'" > "$home/settings.json"
 [ -d "$real_home/.config/herdr-app/icons" ] && cp -R "$real_home/.config/herdr-app/icons" "$home/"   # agent icons Herdr caches
 mkdir -p "$fake/bin" && ln -s /bin/bash "$fake/bin/claude"   # stand-ins run as `claude`: Herdr's Claude icon
+ln -s "$root/scripts/demo-gh.sh" "$fake/bin/gh"   # PR links from canned answers, never GitHub
+# Stand-in skills for the message field's skill menu (--skills).
+skill() { mkdir -p "$fake/.claude/skills/$1" && printf -- '---\nname: %s\ndescription: %s\n---\n' "$1" "$2" > "$fake/.claude/skills/$1/SKILL.md"; }
+skill plan-observing-night "Plan a night's targets around moonrise and the weather"
+skill night-sky-plan-review "Review an observing plan before the session"
+skill star-chart-export "Export the star chart tiles"
 [ -z "$tasks" ] || ln -s /bin/bash "$fake/bin/tile-render"   # --tasks: the busy process's name
 # The message field's pastes read this run's own named pasteboard, never the general clipboard: the
 # installed helper with --pasteboard added (previews, made with --thumbnail, pass through unchanged).
@@ -69,7 +95,6 @@ export HERDR_CLIPBOARD="$fake/bin/clipboard-shot"
 # on the stand-in machine. Everything starts from the stand-in home: a program without a folder of its own
 # would otherwise show where this script was run from.
 git_() { git -c user.name=demo -c user.email=demo@example.com "$@"; }
-repo="$fake/dev/night-owl" trees="$fake/.herdr/worktrees/night-owl"
 for r in "$repo" "$fake/dev/observatory" "$fake/dev/weather-station"; do mkdir -p "$r" && git_ -C "$r" init -q -b main && git_ -C "$r" commit -q --allow-empty -m init; done
 for b in star-chart sky-glossary telescope-sync; do git_ -C "$repo" worktree add -q "$trees/$b" -b "night-owl/$b"; done
 git_ -C "$repo" worktree add -q --detach "$trees/moonrise-times"
@@ -99,7 +124,7 @@ space "Star chart" "$trees/star-chart" working "" "Chart export"
 space "Moonrise times" "$trees/moonrise-times" done "" "Moonrise table"
 space "Sky glossary" "$trees/sky-glossary" idle "" "Glossary terms"
 space "Telescope sync" "$trees/telescope-sync" idle "" "Mount sync"
-space "Reviewer" "$fake/dev/observatory" idle "" "Review queue"
+space "Client Reviewer" "$fake/dev/observatory" idle "" "Review queue"
 space "Weather feed" "$fake/dev/weather-station" working "" "Cloud cover" cloud-box
 orch="$(herdr-app ls | python3 -c 'import json,sys; print(next(s["id"] for s in json.load(sys.stdin)["spaces"] if s["name"] == "Orchestrator"))')"
 lead() { herdr-app ls | python3 -c 'import json,sys; print(next(s["tabs"][0]["terminals"][0]["terminal"] for s in json.load(sys.stdin)["spaces"] if s["name"] == sys.argv[1]))' "$1"; }
@@ -108,8 +133,8 @@ child() {  # child <lead space> <name> <status>
 }
 child Orchestrator chart-export working
 child Orchestrator moon-table idle
-child Reviewer review-star-chart idle
-child Reviewer review-glossary working
+child "Client Reviewer" review-star-chart idle
+child "Client Reviewer" review-glossary working
 herdr-app do space.select "{\"id\":\"$orch\"}" >/dev/null
 term="$(herdr-app ls | python3 -c 'import json,sys; print(next(s["tabs"][0]["terminals"][0]["terminal"] for s in json.load(sys.stdin)["spaces"] if s["id"] == sys.argv[1]))' "$orch")"
 # A new window draws a terminal only on its next frame: a zoom step forces one. Then wait until the
@@ -126,17 +151,15 @@ agents() {
 }
 for _ in $(seq 1 60); do agents && break; sleep 0.5; done
 agents || { echo "workspace-shot: not every stand-in agent reported its status in 30 s" >&2; exit 1; }
-if [ -n "$images$tasks" ]; then
-  # The sidebar scans background work only while the window shows (--tasks).
-  # A message, then three images, each through the field's own paste. The field takes focus, and so a
-  # paste, only in the window in front: bring it forward once (System Events, so the terminal needs the
-  # Automation permission). Herdr can reload the mod, which drops the draft: the shot loop pastes again into
-  # the same window. The field grows to hold the thumbnails, so clean() redraws the terminal at its new
-  # size. Thumbnails sit at fixed points of this 1440x880 window.
-  osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $app_pid) to true" >/dev/null ||
-    { echo "workspace-shot: could not bring the window to the front (allow Automation for System Events)" >&2; exit 1; }
-  sleep 2
-fi
+# Every mode brings the window to the front once (System Events, so the terminal needs the Automation
+# permission): the Agents sidebar scans (background work, PR links, the Load badge) only while the window
+# shows, and the message field takes focus, and so a paste, only in the window in front. Herdr can reload the
+# mod, which drops a draft: the shot loop pastes again into the same window. The field grows to hold the
+# thumbnails, so clean() redraws the terminal at its new size. Thumbnails sit at fixed points of this
+# 1440x880 window.
+osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $app_pid) to true" >/dev/null ||
+  { echo "workspace-shot: could not bring the window to the front (allow Automation for System Events)" >&2; exit 1; }
+sleep 2
 if [ -n "$tasks" ]; then
   # Every stand-in record reported, then one more sidebar scan (every 10 s, while the window shows) so their rows show.
   records() { hc get "$term" --json | python3 -c 'import json,sys; sys.exit(0 if len(json.load(sys.stdin).get("records") or {}) >= 7 else 1)'; }
@@ -165,6 +188,18 @@ paste_all() {
   herdr-app do dark-night-input.paste >/dev/null; sleep 3
 }
 [ -n "$images" ] && paste_all
+paste_skill() {  # a message ending in a slash and two words, the cursor after them: the skill menu opens
+  herdr-app do dark-night-input.focus >/dev/null 2>&1 || return 0
+  sleep 0.5
+  "$tool" paste "$board" --text "Before tonight, run /night plan"
+  herdr-app do dark-night-input.paste >/dev/null; sleep 2
+}
+[ -n "$skills" ] && paste_skill
+# PR links show once the sidebar has asked the stand-in gh about each worktree branch.
+asked() { [ "$(sort -u "$DEMO_GH_LOG" 2>/dev/null | grep -c 'pr list --head night-owl/')" -ge 3 ]; }
+for _ in $(seq 1 60); do asked && break; sleep 0.5; done
+asked || { echo "workspace-shot: the sidebar did not look up the stand-in PRs in 30 s; asked: $(cat "$DEMO_GH_LOG" 2>/dev/null | tr '\n' ';')" >&2; exit 1; }
+sleep 2
 # The window itself, so the image has its title bar: herdr-app shot draws only the app's own frame.
 wid="$("$tool" id "$app_pid")" || { echo "workspace-shot: no window for pid $app_pid" >&2; exit 1; }
 
