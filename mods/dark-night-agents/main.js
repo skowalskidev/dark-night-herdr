@@ -1,9 +1,12 @@
 // Agents in grouped or priority views; parents take their most urgent sub-agent's place.
 
 import { View, div, image, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, InputState } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, watchFolder, readTextFile, home, appHome, exec, hc, checking, notify } from "herdr";
-import { roleFor, followRoles, roleIndex } from "./roles.js";
+import { roleFor, followRoles, agentRoleIndex } from "./roles.js";
+import { readCommands, commandArgs, parseProfile, groupByProfile, orderSections, labelProfile, labelValue, pickProfile } from "./profiles.js";
+import { tabsToSettle } from "./settle.js";
+import { profileHeader, profileDivider, openProfileMenu, saveProfileLabel } from "./profile-ui.js";
 import { attentionGlyph, machineOf, needsAttention, statusColor, summarize, workerStatus, styleRow, selectedAgent } from "./sidebar.js";
 import { backgroundItems, busyProcesses, claudeProcesses, dueStaleAlerts, finishedAt, groupStillOwned, loadLevel, mergeHistory, parseHolders, parseLoad, parsePs, parseStat, parseWaits, pickPr, prLookupsDue, prQuery, recordFile, splitFinished, stopGroup, UNDO_MS, HISTORY_KEEP_MS } from "./background.js";
 
@@ -109,6 +112,13 @@ function loadBadge(t, { load, cpus }) {
     .child(`Load ${Math.round(load)}/${cpus}`);
 }
 
+// An agent's role (its index in the roles file, -1 for a worker): its terminal's role= label, else a space or
+// tab named exactly as the role (mods/roles.js). labels: address → labels, from terminals().
+const labelsNow = () => new Map(terminals().map((k) => [k.address, k.labels]));
+function agentRole(a, labels = labelsNow()) {
+  return agentRoleIndex(roles, { labels: labels.get(a.address), space: a.space_name, tab: a.tab_name });
+}
+
 // Stored JSON from localStorage, or the fallback when absent, unreadable or the wrong kind.
 function stored(key, fallback) {
   try {
@@ -152,8 +162,33 @@ export default class Agents extends View {
     this.stopping = new Map();   // agent:task → { target, at, task }: a Stop that Undo can still cancel
     this.prs = new Map();   // folder\0branch → { at, pr, pending }: gh answers, kept PR_TTL_MS
     this.alerted = stored("alerted", {});   // agent:task → ms: stale alerts already shown
+    // Team by profile (mods/profiles.js): a role agent's `profile` label, else what settings.json's
+    // profile_command said for its folder (this computer only); the folded profile sections inside Team; the
+    // header menu's edit command; a header being renamed.
+    this.profileCommand = undefined;   // undefined: settings.json not read yet
+    this.profileEdit = null;
+    this.teamProfiles = new Map();
+    this.teamFolded = new Set(stored("team.profiles.folded", []));
+    this.profileRev = shared("profiles.rev");
+    this.renameAt = shared("profiles.renaming")?.at ?? null;
+    this.renaming = null;
+    this.renameInput = InputState.new({});
+    this.renameInput.on("submit", (_e, cx) => this.saveRename(cx));
+    this.renameInput.on("blur", (_e, cx) => { if (this.renaming && !this.renaming.saving) { this.renaming = null; cx.notify(); } });
+    cx.timer.every(300, (cx) => this.checkProfileEvents(cx));
     cx.timer.every(10000, (cx) => this.scan(cx));
     this.scan(cx);
+    // Quiet agent tabs: settled with Herdr's tab.settle, checked every 10 minutes (mods/settle.js).
+    if (!checking()) { cx.timer.every(600000, () => this.settleQuiet()); this.settleQuiet(); }
+  }
+
+  // Puts away each agent tab quiet for 3 days, once per quiet spell (a tab brought back waits for news), with
+  // Herdr's own tab.settle: nothing is closed or ended, and Herdr brings it back when an agent needs you.
+  settleQuiet() {
+    const tabs = spaces().flatMap((sp) => sp.tabs ?? []);
+    const { settle, done } = tabsToSettle(tabs, agents(), stored("settled", {}), Date.now());
+    for (const id of settle) run("tab.settle", { id });
+    localStorage.setItem("settled", JSON.stringify(done));
   }
 
   // Reads each local agent's Claude Code records (background subagents and shells) with their file
@@ -201,6 +236,10 @@ export default class Agents extends View {
         if (!this.prBusy) {
           this.prBusy = true;
           cx.spawn(async (cx) => { try { await this.lookupPrs(cx); } finally { this.prBusy = false; } });
+        }
+        if (!this.profileBusy) {
+          this.profileBusy = true;
+          cx.spawn(async (cx) => { try { await this.lookupTeamProfiles(cx); } finally { this.profileBusy = false; } });
         }
       } catch {
         // A failed read keeps the last picture; the next tick tries again.
@@ -259,13 +298,83 @@ export default class Agents extends View {
     }
   }
 
+  // Each local role agent's folder's profile, from settings.json's profile_command: on the scan, one folder at
+  // a time, each once (a new or removed command asks again). Without the command Team has no profile sections.
+  async lookupTeamProfiles(cx, again = false) {
+    const { command, edit } = await readCommands({ appHome, readTextFile });
+    if (edit !== this.profileEdit) { this.profileEdit = edit; cx.notify(); }
+    if (command !== this.profileCommand) {
+      this.profileCommand = command;
+      this.teamProfiles = new Map();
+      cx.notify();
+    }
+    if (!command) return;
+    const where = new Map(panes().map((p) => [p.pane, p.cwd]));
+    const labels = labelsNow();
+    const folders = new Set(agents().filter((a) => !machineOf(a) && agentRole(a, labels) >= 0).map((a) => where.get(a.pane)).filter(Boolean));
+    for (const folder of folders) {
+      if (!again && this.teamProfiles.has(folder)) continue;
+      let profile = null;
+      try { profile = parseProfile(await exec("/bin/sh", commandArgs(command, folder), { timeout: 5000 })); } catch {}
+      if (this.profileCommand !== command) return;
+      this.teamProfiles.set(folder, profile);
+      cx.notify();
+    }
+  }
+
+  // An edit saved (ask each role agent's folder again; what shows stays until the answers come), or a Rename
+  // asked for a Team header (its text field takes the keyboard).
+  checkProfileEvents(cx) {
+    // A role agent in a folder not asked yet (a new one, or the first look): ask now, not at the next scan.
+    if (!this.profileBusy && this.profileCommand !== null) {
+      const where = new Map(panes().map((p) => [p.pane, p.cwd]));
+      const labels = labelsNow();
+      const unasked = this.profileCommand === undefined || agents().some((a) => {
+        const cwd = !machineOf(a) && agentRole(a, labels) >= 0 ? where.get(a.pane) : null;
+        return cwd && !this.teamProfiles.has(cwd);
+      });
+      if (unasked) {
+        this.profileBusy = true;
+        cx.spawn(async (cx) => { try { await this.lookupTeamProfiles(cx); } finally { this.profileBusy = false; } });
+      }
+    }
+    const rev = shared("profiles.rev");
+    if (rev !== this.profileRev) {
+      this.profileRev = rev;
+      cx.spawn(async (cx) => this.lookupTeamProfiles(cx, true));
+    }
+    const ask = shared("profiles.renaming");
+    if (ask?.at && ask.at !== this.renameAt) {
+      this.renameAt = ask.at;
+      if (ask.where !== "team") return;
+      this.renaming = { name: ask.name, saving: false };
+      this.renameInput.set_value(ask.label ?? ask.name);
+      this.renameInput.set_selected_range({ start: 0, end: (ask.label ?? ask.name).length });
+      this.renameInput.focus();
+      cx.notify();
+    }
+  }
+
+  saveRename(cx) {
+    const r = this.renaming;
+    if (!r || r.saving) return;
+    r.saving = true;
+    const value = this.renameInput.value();
+    cx.spawn(async (cx) => {
+      await saveProfileLabel(r.name, value);   // a failed edit leaves the old label showing
+      if (this.renaming === r) this.renaming = null;
+      cx.notify();
+    });
+  }
+
   // Local workers: agents outside the Team (folder and branch from their pane), and live sub-agents
   // (their start folder; their branch is not reported, so their name stands in).
   workers() {
     const where = new Map(panes().map((p) => [p.pane, p]));
     const out = [];
+    const labels = labelsNow();
     for (const a of agents()) {
-      if (machineOf(a) || roleFor(roles, a.space_name)) continue;
+      if (machineOf(a) || agentRole(a, labels) >= 0) continue;
       const p = where.get(a.pane);
       out.push({ address: a.address, cwd: p?.cwd, branch: p?.branch, name: a.tab_name });
     }
@@ -585,6 +694,7 @@ export default class Agents extends View {
     let list = agents();
     this.listed = new Map(list.map((a) => [a.address, a.status]));
     const all = terminals();
+    const labelsOf = new Map(all.map((k) => [k.address, k.labels]));
     this.migratePins(all);
     const shown = focused()?.agent;
     const now = Date.now();
@@ -610,9 +720,14 @@ export default class Agents extends View {
     const urgency = new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...childrenOf(a).map((s) => kidRank(s.t)))]));
     const rankOf = (a) => urgency.get(a.address);
     if (byPriority) list = [...list].sort((x, y) => rankOf(y) - rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq);
-    // Team: the role agents (contracts/agent_roles.json, in its order) sit in their own section at the top,
-    // whatever their status, so they never jump between Working and Done.
-    const roleRank = (a) => roleIndex(roles, a.space_name);
+    // Team: the role agents (a role= label, in the roles file's order; a project's Orchestrator after its
+    // profile's own) sit in their own section at the top, whatever their status, so they never jump between
+    // Working and Done.
+    const roleAt = new Map(list.map((a) => [a.address, agentRole(a, labelsOf)]));
+    const roleRank = (a) => {
+      const at = roleAt.get(a.address) ?? agentRole(a, labelsOf);
+      return at < 0 ? -1 : at * 2 + (labelValue(labelsOf.get(a.address), "project") ? 1 : 0);
+    };
     const team = list.filter((a) => roleRank(a) >= 0).sort((x, y) => roleRank(x) - roleRank(y));
     const pinned = list.filter((a) => a.pinned && roleRank(a) < 0);
     const rest = list.filter((a) => !a.pinned && roleRank(a) < 0);
@@ -688,9 +803,13 @@ export default class Agents extends View {
     const row = (a, i, subs = [], hasWork = false) => {
       const on = selectedAgent(a, shown);
       const pic = icon(a.program, 16, t.foreground);
-      const more = detail.get(a.address);
       const machine = machineOf(a);
-      const role = roleFor(roles, a.space_name);
+      const roleSpec = roles[roleAt.get(a.address) ?? agentRole(a, labelsOf)];
+      // A role agent's row is named by its role, so its detail is the agent's own title, never the role again.
+      const told = detail.get(a.address);
+      const more = !roleSpec ? told : [a.title, told].find((d) => d && d !== roleSpec.space && !/^\d+$/.test(d)) ?? null;
+      const role = roleSpec?.role ?? null;
+      const project = role ? labelValue(labelsOf.get(a.address), "project") : null;   // a project's own Orchestrator
       const pr = role || machine ? null : this.prFor({ cwd: paneOf.get(a.pane)?.cwd, branch: paneOf.get(a.pane)?.branch, name: a.tab_name });
       if (collapsed) {
         return h_flex()
@@ -730,7 +849,8 @@ export default class Agents extends View {
       // Under a space header the space goes without saying; an automatic tab number says nothing.
       // Without a space header above (priority, pinned) the row names its space.
       const full = byPriority || isPinned || Boolean(role);
-      const name = full ? a.space_name || label(a) : more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
+      // A role agent shows its role ("Orchestrator"), a project's with the project beside it.
+      const name = roleSpec ? roleSpec.space : full ? a.space_name || label(a) : more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
       return h_flex()
         .id(`ag-${a.address}`)
         .px(8)
@@ -757,6 +877,7 @@ export default class Agents extends View {
           .child(div().min_w(0).max_w(full && more ? 120 : 200).truncate().text_color(on ? t.foreground : full && role ? t[role] ?? t.accent : idle ? t.muted : t.foreground).child(name))
           .when(full && Boolean(role), el => el.child(svg(`mods/dark-night-spaces/${role}.svg`).size(11).flex_none().text_color(t[role] ?? t.accent)))
           .when(full && Boolean(more), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${more}`))))
+        .when(Boolean(project), el => el.child(div().flex_none().max_w(90).truncate().text_size(10.5).text_color(t.dim).child(project)))
         .when(Boolean(machine), el => el.child(machineTag(t, machine)))
         .when(Boolean(pr), el => el.child(prLink(t, a.address, pr)))
         .when(subs.length > 0 || hasWork, el => el.child(fold(a, subs)))
@@ -807,9 +928,46 @@ export default class Agents extends View {
           .when(!byPriority && top && top !== "idle", (el) => el.child(this.status(t, { status: top }, true)))
           .child(svg("mods/workspace-chrome/chevron-right.svg").size(11).flex_none().text_color(t.dim)));
     };
+    // Team in a section per profile when more than one has role agents: the agent's `profile` label (any
+    // machine), else its folder's profile from profile_command (this computer). Without either, one list.
+    const spaceAt = new Map(spaces().map((sp, i) => [sp.id, i]));
+    const teamSections = orderSections(groupByProfile(team, (a) =>
+      pickProfile(labelProfile(labelsOf.get(a.address)), machineOf(a) ? null : this.teamProfiles.get(paneOf.get(a.pane)?.cwd))),
+      (a) => spaceAt.get(a.space));
+    const profileHead = (section) => {
+      const folded = this.teamFolded.has(section.name);
+      const waiting = section.rows.reduce((n, a) => n + (needsAttention(a.status) ? 1 : 0)
+        + workersOf(a).filter((k) => needsAttention(k.status)).length, 0);
+      return profileHeader(t, section, {
+        id: `team-profile-${section.name}`, collapsed: false, folded, waiting, indent: 10,
+        onToggle: (cx) => {
+          folded ? this.teamFolded.delete(section.name) : this.teamFolded.add(section.name);
+          localStorage.setItem("team.profiles.folded", JSON.stringify([...this.teamFolded]));
+          cx.notify();
+        },
+        onMenu: this.profileEdit ? () => openProfileMenu(section, "team") : null,
+        rename: this.renaming?.name === section.name ? this.renameInput : null,
+        onRenameKey: (e, cx) => {
+          if (e.key !== "escape" || !this.renaming) return;
+          cx.stop_propagation();
+          this.renaming = null;
+          this.renameInput.blur();
+          cx.notify();
+        },
+      });
+    };
+    const teamRule = () => h_flex().id("team-profile-none").h(12).flex_none().items_center().pl(10).pr(8)
+      .child(div().flex_1().h(1).bg(t.border ?? t.hover));
+    const members = (g) => {
+      if (g.id !== "team" || !teamSections.headers) return g.members.flatMap(withKids);
+      return teamSections.sections.flatMap((section, n) => section.name === null
+        ? [teamRule(), ...section.rows.flatMap(withKids)]
+        : [...(n > 0 ? [profileDivider(t, `team-divider-${section.name}`, false)] : []), profileHead(section),
+          ...(this.teamFolded.has(section.name) ? [] : section.rows.flatMap(withKids))]);
+    };
     const rows = collapsed
       ? list.flatMap(withKids)
-      : groups.flatMap((g) => [header(g), ...(this.folded.has(g.id) ? [] : g.members.flatMap(withKids))]);
+      : groups.flatMap((g) => [header(g), ...(this.folded.has(g.id) ? [] : members(g))]);
 
     return v_flex()
       .size_full()

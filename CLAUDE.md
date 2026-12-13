@@ -15,6 +15,7 @@ DO merge a finished, tested change to `main` and deploy it to the live Herdr ins
    python3 scripts/readme-check.test.py
    python3 scripts/readme-check.py
    python3 scripts/features.test.py
+   python3 -I scripts/preview-diff.test.py
    python3 scripts/features.py --check
    ```
 
@@ -50,15 +51,20 @@ previews truly stay right, add a commit message line `README: unchanged, <why>`.
 ## Refresh previews from seed
 
 DO retake every workspace preview with one command; it seeds every scenario into a throwaway window (stand-in
-home, agents, repos, `gh`, profile command, skills, background-task files) and never touches the live Herdr:
+home, agents, repos, `gh`, profile and profile-edit commands, `profile=` labels, skills, background-task files)
+and never touches the live Herdr:
 
 ```sh
 bash scripts/workspace.sh --all
 ```
 
 Expect `wrote <path>` for `preview.png`, `preview-images.png`, `preview-files.png`, `preview-tasks.png` and
-`preview-skills.png`, exit 0. It needs the Mac unlocked (a locked screen stops it at once). Open each image and check what README.md's "What each preview shows" table maps
-to it is visible and not clipped.
+`preview-skills.png`, then a table from `scripts/preview-diff.py` against the committed previews, exit 0. It
+needs the Mac unlocked (a locked screen stops it at once) and brings its window to the front while it waits.
+Read the table: a `same` preview needs no look, so never open it. Open only the crops it names for `changed`
+lines (`<folder>/<preview>-changed.png`) and any `new` image, and check what README.md's "What each preview
+shows" table maps there is visible and not clipped. `same` means under 0.1% of pixels moved (a clock, the live
+Load badge).
 
 DO make a change that adds a visible feature add its seed stub (in `scripts/workspace.sh` or a
 `scripts/demo-*.sh` it calls), a row in that table and a preview showing it, in the same PR.
@@ -67,6 +73,9 @@ DO make a change that adds a visible feature add its seed stub (in `scripts/work
 DO update this file in the same change whenever Simon asks for a change to how Herdr behaves or how this repo ships.
 
 ## Agents sidebar guards
+
+- Role agents are tabs in their profile's space, found by a `role=` label (an exact space or tab name only as the fallback); a space is a place, never a role. Quiet tabs go away only through Herdr's `tab.settle`, never closed or ended (`mods/settle.js`).
+- Profiles never depend on a space's name: a `profile=` label, else `profile_command` on this computer, else none. A missing or broken label, command or setting must leave today's sidebar (`mods/profiles.js` and its tests). Rename passes the name and label to `profile_edit_command` as `$1 $2` only. No profile colours, by Simon's call.
 
 - Stop signals only a stale shell task's own process group, led by a direct child of the agent's `claude`, and re-checks it right before the signal (`stopGroup`, `groupStillOwned` in `mods/background.js`). Keep both and their tests.
 - PR links ask `gh` at most once per branch per 5 min, a few per scan, one call at a time (`prLookupsDue`). Never poll per render.

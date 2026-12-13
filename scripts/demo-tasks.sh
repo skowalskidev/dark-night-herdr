@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# Stand-in background work for preview-tasks.png (scripts/workspace.sh --tasks). demo-agent.sh starts it as
-# `claude`, so the Agents sidebar reads it as that agent's Claude Code. It reports two subagents and five
-# shells (OSC 7501 records) and seeds the files the sidebar reads for each phase, all under the stand-in
-# home or this run's own folder in /private/tmp/claude-<uid> (workspace.sh removes both):
-#   ~/.claude/sessions/<pid>.json          this process's session (id and folder), so its records have files
-#   transcripts and output files, timed    working ones fresh and held open, finished ones 20 min old
-#   a held output file 45 min old          a stale shell; its holder leads its own process group, so Stop shows
+# Stand-in background work for preview-tasks.png (scripts/workspace.sh --tasks). demo-agent.sh, the stand-in
+# `claude`, starts it as its child in a process group of its own and writes the session file. It reports two
+# subagents and five shells (OSC 7501 records) and seeds the files the sidebar reads for each phase, under the
+# stand-in home or this run's own folder in /private/tmp/claude-<uid> (workspace.sh removes both):
+#   transcripts and output files, timed    working ones fresh and held open, finished ones 20 and 25 min old
+#   a held output file 45 min old          a stale shell; its holder is in this group, so Stop shows
 #   ~/.local/state/herdr/waits/<pid>.json  a wait beacon, so one shell shows as queued with its reason
 # It also spins one core as `tile-render` so the busy-process row shows. macOS bash 3.2.
 # Usage: demo-tasks.sh <bash linked as tile-render>
@@ -17,14 +16,11 @@ project="$(printf %s "$cwd" | sed 's/[^A-Za-z0-9]/-/g')"   # Claude Code's folde
 transcripts="$HOME/.claude/projects/$project/$session/subagents"
 outputs="/private/tmp/claude-$(id -u)/$project/$session/tasks"
 waits="$HOME/.local/state/herdr/waits"
-mkdir -p "$HOME/.claude/sessions" "$transcripts" "$outputs" "$waits"
-printf '{"sessionId":"%s","cwd":"%s"}\n' "$session" "$cwd" > "$HOME/.claude/sessions/$$.json"
+mkdir -p "$transcripts" "$outputs" "$waits"
 ago() { touch -t "$(date -v-"$2"M +%Y%m%d%H%M.%S)" "$1"; }   # last changed (and born) minutes ago
 pids="" held=""
 hold() {  # hold <output file>: a process keeps it open, as a running shell task does
-  # In a process group of its own, as Claude Code starts its shells (setpgrp, not `set -m`: job control
-  # here would take the terminal from the agent in front).
-  ( exec 3>>"$1"; exec perl -e 'setpgrp(0, 0); exec @ARGV' sleep 300 ) </dev/null >/dev/null 2>&1 &
+  ( exec 3>>"$1"; exec sleep 300 ) </dev/null >/dev/null 2>&1 &
   held=$! pids="$pids $!"
 }
 "$1" -c 'end=$((SECONDS + 300)); while [ "$SECONDS" -lt "$end" ]; do :; done' </dev/null &

@@ -1,12 +1,12 @@
 // node mods/roles.test.mjs: the role rules the sidebar mods share (mods/roles.js).
-// A role's exact space, or that name after a prefix and one space ("Acme Orchestrator"), is marked;
+// Only a role's exact space is marked;
 // a missing or broken roles file means stock Herdr; a changed or removed file shows at once.
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, watch } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseRoles, roleFor, rolesFile, readRoles, followRoles } from "./roles.js";
+import { agentRoleIndex, parseRoles, roleFor, rolesFile, readRoles, followRoles } from "./roles.js";
 
 setTimeout(() => { console.error("roles.test: no roles update within 5 s (stale roles kept?)"); process.exit(1); }, 5000).unref();
 
@@ -16,17 +16,6 @@ assert.equal(roleFor(example, "Orchestrator"), "orchestrator");
 assert.equal(roleFor(example, "Reviewer"), "reviewer");
 for (const w of ["SRE walk fix", "Tabs pill fix", "Belt prep #1557", "orchestrator", "Orchestrator 2", "Reviewer queue", "", undefined])
   assert.equal(roleFor(example, w), null, `worker ${JSON.stringify(w)} got a role`);
-// A profile's own role spaces: "<prefix> <role space>", the role space as the whole final word(s).
-assert.equal(roleFor(example, "Acme Orchestrator"), "orchestrator");
-assert.equal(roleFor(example, "Client Reviewer"), "reviewer");
-assert.equal(roleFor(example, "Acme Client Orchestrator"), "orchestrator");
-for (const w of ["Orchestrator notes", "AcmeOrchestrator", "Acme  Orchestrator", " Orchestrator", "Acme orchestrator", "Acme Orchestrator 2", "Acme Orchestrator\n", "Reviewer Orchestrator x"])
-  assert.equal(roleFor(example, w), null, `${JSON.stringify(w)} got a role`);
-// An exact name wins over a prefixed one; then the longest role space that ends the name.
-const nested = [{ role: "reviewer", space: "Reviewer" }, { role: "orchestrator", space: "Code Reviewer" }];
-assert.equal(roleFor(nested, "Code Reviewer"), "orchestrator");
-assert.equal(roleFor(nested, "Acme Code Reviewer"), "orchestrator");
-assert.equal(roleFor(nested, "Acme Reviewer"), "reviewer");
 for (const bad of [null, "", "{", "[]", '{"roles":{}}', '{"roles":[{"role":1,"space":"X"}]}'])
   assert.deepEqual(parseRoles(bad), [], `bad file ${bad}`);
 assert.deepEqual(parseRoles('{"roles":[{"role":"worker","space":null},{"role":"reviewer","space":"Reviewer"}]}').map((r) => r.role), ["reviewer"]);
@@ -58,3 +47,17 @@ assert.equal(roleFor(await wait, "Star chart"), null, "a removed file must clear
 rmSync(home, { recursive: true });
 console.log("roles.test: all passed");
 process.exit(0);
+
+// A role agent: its role= label first (id or name, any case), else a space or tab named exactly as the role.
+{
+  const roles = example;
+  const at = (agent) => agentRoleIndex(roles, agent);
+  assert.equal(at({ labels: { role: "orchestrator", profile: "acme" }, space: "Acme", tab: "Orchestrator" }), 0);
+  assert.equal(at({ labels: { role: "Reviewer" }, space: "Acme", tab: "x" }), 1, "the role's name, any case");
+  assert.equal(at({ labels: ["role=reviewer"], space: "Acme", tab: "x" }), 1, "k=v labels");
+  assert.equal(at({ labels: { role: "worker" }, space: "Orchestrator", tab: "Orchestrator" }), -1, "a label that names no role wins");
+  assert.equal(at({ labels: {}, space: "Orchestrator", tab: "2" }), 0, "unlabelled: the exact space name");
+  assert.equal(at({ labels: null, space: "Personal", tab: "Reviewer" }), 1, "unlabelled: the exact tab name");
+  for (const agent of [{ labels: {}, space: "Acme Orchestrator", tab: "Orchestrator notes" }, { space: "Acme", tab: "3" }, {}, null])
+    assert.equal(at(agent), -1, JSON.stringify(agent));
+}

@@ -11,8 +11,9 @@ Herdr on pure black, built around one Orchestrator agent.
 • Profile sections, agent counts, remote tags, no focus rings.
 <!-- /features -->
 
-![Dark Night in Herdr: spaces under Acme and Client sections, agents with PR links, a coding agent's pane](preview.png)  
-Spaces sit under a section per profile (Acme, Client) when `profile_command` is set; worker rows link their PRs.
+![Dark Night in Herdr: Team and Spaces each split into Personal, Acme Labs and Client sections, a coding agent's pane](preview.png)  
+With profiles set up, Team and Spaces each split into a section per profile (here Personal, Acme Labs and a
+folded Client with one agent waiting). Right-click a header to rename it.
 
 ![The message field holding three pasted images as thumbnails](preview-images.png)  
 Images pasted into the message field show as thumbnails; hover one for a larger view.
@@ -46,8 +47,9 @@ checks the result. [AGENTS.md](AGENTS.md) has every step.
 | Theme | `themes/dark-night.json` | Black background, pastel ANSI colours, accents for remote spaces and agent roles |
 | Layout | `layouts/dark-night.json`, `extras/settings.json` | Herdr's main layout with agents above spaces, JetBrains Mono 13, weight 500, line height 1.2 |
 | Inline input | `mods/dark-night-input/` | Press Cmd+Shift+J to focus the message field below the active terminal. Type a slash after whitespace to choose a skill. |
-| Role marks | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch`, `mods/roles.js`, `agent-roles.example.json` | The Orchestrator space gets a gold crown, the Reviewer a violet eye, and both sit in a **Team** section at the top of Agents whatever their status. A profile's own role spaces (`Acme Orchestrator`, `Client Reviewer`) count too |
-| Profile sections | `mods/dark-night-spaces.patch`, `mods/profiles.js` | With `profile_command` in `settings.json`, this computer's spaces sit under a labelled, foldable section per profile. See [Profile sections](#profile-sections) |
+| Role marks | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch`, `mods/roles.js`, `agent-roles.example.json` | Role agents (a `role=` label, or a space or tab named exactly as the role) get a gold crown or a violet eye and sit in a **Team** section at the top of Agents whatever their status |
+| Quiet tabs | `mods/dark-night-agents.patch`, `mods/settle.js` | An agent tab with no activity for 3 days is put away once with Herdr's own `tab.settle` (still running; back when an agent needs you). One you bring back stays until something new happens in it |
+| Profile sections | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch`, `mods/profiles.js`, `mods/profile-ui.js` | With `profile=` labels or `profile_command` in `settings.json`, spaces and the Team's role agents sit under a quiet, foldable section per profile. See [Profile sections](#profile-sections) |
 | Remote tags | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch` | Spaces and agents on another machine get a blue cloud and the machine name |
 | Background work | `mods/dark-night-agents.patch`, `mods/background.js` | Under each local agent: its Claude Code background subagents and shells, its busiest processes and a PR link; a **Load** badge beside Agents. See [The Agents sidebar](#the-agents-sidebar) |
 | Notifications | Herdr’s shipped `toast` mod and bundled sounds | Native notifications for agents, without custom filtering or replacement sound playback |
@@ -98,21 +100,48 @@ return for review. [Input implementation and verification](scripts/input/README.
 
 ## Profile sections
 
-If you work for several companies or clients from one window, the Spaces list can group this computer's spaces
-by profile, one labelled section each. Add a command to `~/.config/herdr-app/settings.json`:
+If you work for several companies or clients from one window, the Spaces list and the Agents sidebar's Team can
+group by profile: a hairline above each group and a small muted header with a fold chevron, nothing more. A
+profile's spaces stay together whatever machine they run on; a remote row names its machine. Spaces with no
+profile keep the machine headers.
+
+The layout follows Herdr's own: a space is a place (a project folder on one machine) and its agents are tabs.
+Each profile has a space named after it ("Personal", "Acme") with **Orchestrator** and **Reviewer** tabs, and
+a project's own Orchestrator is an Orchestrator tab in that project's space. A role agent carries the labels
+`role=<role> profile=<name>` (and `project=<name>`), for example
+`hc run --label role=orchestrator --label profile=acme ...`.
+
+Where a space's or agent's profile comes from, first that answers:
+
+1. A Herdr label `profile=<name>` on a terminal (`hc label <terminal> profile=acme`, or `hc run --label`). For a
+   space, any terminal in it counts, its background workers too. Works on every machine.
+2. On this computer, a command in `~/.config/herdr-app/settings.json`:
+
+   ```json
+   "profile_command": "python3 ~/bin/profile.py --cwd {folder}"
+   ```
+
+   Herdr runs it through `sh` for each space's folder (`{folder}` becomes that folder, already quoted: leave it
+   unquoted). It prints one line, `name<TAB>label<TAB>class` (for example `acme`, `Acme`, `work`), and exits 0.
+   Each folder is asked once, then again when the spaces mod would look at its git (a `cd`, a finished
+   command, a commit), six at a time and at most 5 s each.
+3. Otherwise none: such spaces go last, under a rule (or their machine's header).
+
+Sections show only when more than one profile is present. Click a header to fold it; the folded state is kept.
+A folded header shows how many of its agents wait on you. A missing or broken label, command or setting leaves
+the list exactly as before.
+
+Team does the same for its role agents, found by their `role=` label: each profile's Orchestrator, then its
+projects' Orchestrators (the row shows the project), then its Reviewer, with their workers under them. An
+unlabelled agent in a space or tab named exactly as a role (`agent-roles.json`) still counts.
+
+Right-click a header and choose **Rename…** (Enter saves, Esc cancels). It runs `profile_edit_command` with the
+profile's name and the new label as `$1` and `$2`, never pasted into the command text, then the profile command
+runs again. Without the key the menu doesn't open.
 
 ```json
-"profile_command": "python3 ~/bin/profile.py --cwd {folder}"
+"profile_edit_command": "python3 ~/bin/profile.py edit \"$1\" --label \"$2\""
 ```
-
-Herdr runs it through `sh` for each space's folder (`{folder}` becomes that folder, already quoted: leave it
-unquoted). It prints one line, `name<TAB>label<TAB>class` (for example `acme`, `Acme`, `work`), and exits 0.
-Each folder is asked once, then again only when the spaces mod would look at its git (a `cd`, a finished
-command, a commit), six at a time and at most 5 s each. Remote spaces are never asked.
-
-Sections show only when more than one profile is present. Spaces whose command fails or prints nothing go last,
-under a rule instead of a header. Click a section's header to fold it; the folded state is kept. Without the
-key, or when the command fails everywhere, the list is exactly as before.
 
 ## The Agents sidebar
 
@@ -148,12 +177,12 @@ part of the list has no row here, or a row's image is missing from this README.
 | shells | `preview-tasks.png` | `scripts/demo-tasks.sh` records and held output files |
 | busy processes | `preview-tasks.png` | `tile-render` spinning one core |
 | Stop and Undo | `preview-tasks.png` | a stale held shell output (Stop; Undo shows after a click) |
-| PR links | `preview.png` | `scripts/demo-gh.sh` (open, draft, merged) |
+| PR links | `preview-images.png`, `preview-files.png` | `scripts/demo-gh.sh` (open green, merged purple) |
 | Load badge | `preview.png`, `preview-tasks.png` | the machine's real load |
 | Pure black theme | `preview.png` | none |
 | JetBrains Mono | `preview.png` | none |
-| Team section | `preview.png` | `Orchestrator` and `Client Reviewer` spaces |
-| Profile sections | `preview.png` | `scripts/demo-profile.sh` (Acme, Client) |
+| Team section | `preview.png` | Orchestrator and Reviewer tabs per profile, a project's Orchestrator, `role=` labels |
+| Profile sections | `preview.png` | `scripts/demo-profile.sh` (Personal, Acme, Client), `scripts/demo-profile-edit.sh` (Acme renamed), `profile=` labels (a remote space), Client folded with its Reviewer waiting |
 | agent counts | `preview.png` | stand-in agents |
 | remote tags | `preview.png` | the stand-in machine `cloud-box` |
 | no focus rings | `preview.png` | none |
@@ -178,7 +207,8 @@ scripts/workspace.sh --images   # retake preview-images.png: the same window, th
 scripts/workspace.sh --files    # retake preview-files.png: an image and two other files pasted
 scripts/workspace.sh --tasks    # retake preview-tasks.png: stand-in background work under the Orchestrator
 scripts/workspace.sh --skills   # retake preview-skills.png: the skill menu for two words in any order
-scripts/workspace.sh --all      # retake every workspace preview above, one mode after another
+scripts/workspace.sh --all      # retake every workspace preview above, then show which changed
+scripts/preview-diff.py         # which previews a retake changed: same, new or changed with a crop
 scripts/readme-check.py         # fail a branch that changes what users see without README.md or a preview
 ```
 
@@ -189,13 +219,15 @@ work. `workspace.sh` also uses a stand-in home with neutral repos and worktrees,
 (`scripts/window.swift`). Before shooting, `scripts/settle.py` waits until the terminal keeps its pane's
 size for 1 s, the stand-in has drawn at that width and the agent icons have loaded (30 s, then it fails).
 Every mode seeds what the sidebar reads, with no network and nothing of yours: a stand-in `gh`
-(`scripts/demo-gh.sh`) answers the PR lookups with an open, a draft and a merged PR, and `profile_command` runs
-`scripts/demo-profile.sh` (Acme, Client). With `--tasks` the Orchestrator's stand-in also runs
+(`scripts/demo-gh.sh`) answers the PR lookups with open and merged PRs. The default mode also sets
+`profile_command` to `scripts/demo-profile.sh` and `profile_edit_command` to `scripts/demo-profile-edit.sh`:
+three profile spaces (Personal, Acme renamed Acme Labs, Client folded with a waiting agent), each with
+Orchestrator and Reviewer tabs labelled `role=`, plus a project space with its own Orchestrator tab and a remote space found by its `profile=` label. With `--tasks` the Orchestrator's stand-in also runs
 `scripts/demo-tasks.sh`: stand-in background records with seeded session, transcript, output and wait-beacon
 files (working, stale with Stop, queued, finished) and one busy process. With `--skills` it seeds stand-in skills. With `--images` it pastes `scripts/demo-images/` (with `--files`, one
 image and `scripts/demo-files/`) into the message field from its own named pasteboard (never your clipboard).
-Every mode brings the window to the front once, which needs the Automation permission
-for System Events.
+Every mode brings the window to the front, and again during the waits that need the sidebar's scan if you
+click another app meanwhile; that needs the Automation permission for System Events.
 Both need Herdr on macOS; `workspace.sh` also needs swiftc, screen recording allowed for your terminal and an
 unlocked screen (it stops at once when the screen is locked). `node mods/roles.test.mjs` tests the role rules.
 

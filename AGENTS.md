@@ -38,10 +38,11 @@ layout with the `dark-night` theme.
 
 The sidebar marks two spaces and keeps them in a **Team** section at the top: the one named
 `Orchestrator` (crown) and the one named `Reviewer` (eye). Notifications use Herdr’s shipped renderer and bundled sounds for all agents. Ask the person which of their spaces play those roles, then edit
-`$HERDR_HOME/agent-roles.json` so each `space` matches the space name exactly. A space named that after a
-prefix and one space (`Acme Orchestrator`) has the role too. Herdr picks the change up live.
+`$HERDR_HOME/agent-roles.json` so each `space` matches the space name exactly. Herdr picks the change up
+live. An agent labelled `role=<role>` (`hc label <terminal> role=orchestrator`) has the role wherever it runs,
+for example as an Orchestrator tab in a profile's space.
 
-If they work for several companies or clients, the Spaces list can group spaces by profile: see
+If they work for several companies or clients, the Spaces list and Team can group by profile: see
 [Profile sections](README.md#profile-sections). Add `profile_command` only when they ask for it.
 
 The sidebar also shows each local agent's background subagents, shells and busiest processes (names only)
