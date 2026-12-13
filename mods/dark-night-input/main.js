@@ -165,6 +165,9 @@ export default class InlineInput extends View {
         const command = await nextCommand();
         if (command === "focus") { this.poll(); this.field.focus(); }
         if (command === "paste") this.paste();
+        // A script's paste into the field, focused or not (scripts/workspace.sh, whose window stays behind):
+        // the skill menu opens for what it inserted.
+        if (command === "import") this.import("paste", undefined, true);
       }
     });
   }
@@ -387,7 +390,7 @@ export default class InlineInput extends View {
     else run("terminal.paste");
   }
 
-  import(operation, paths) {
+  import(operation, paths, suggest = false) {
     const target = this.target;
     if (!target || target !== this.current()) return;
     const state = this.session(target), before = this.field.value(), range = this.field.selected_range();
@@ -406,6 +409,7 @@ export default class InlineInput extends View {
             this.restore(state.draft);
             const end = insertion.start + result.text.length;
             this.field.set_selected_range({ start: end, end });
+            if (suggest) { this.lookup = ""; this.complete(); }
           }
         }
         state.message = "";

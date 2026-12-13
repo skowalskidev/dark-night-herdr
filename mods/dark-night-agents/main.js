@@ -162,6 +162,8 @@ export default class Agents extends View {
     this.stopping = new Map();   // agent:task → { target, at, task }: a Stop that Undo can still cancel
     this.prs = new Map();   // folder\0branch → { at, pr, pending }: gh answers, kept PR_TTL_MS
     this.alerted = stored("alerted", {});   // agent:task → ms: stale alerts already shown
+    // Set only by scripts/workspace.sh, whose throwaway window stays behind yours: scan it while covered too.
+    this.scanCovered = localStorage.getItem("scan.covered") === "true";
     // Team by profile (mods/profiles.js): a role agent's `profile` label, else what settings.json's
     // profile_command said for its folder (this computer only); the folded profile sections inside Team; the
     // header menu's edit command; a header being renamed.
@@ -194,7 +196,7 @@ export default class Agents extends View {
   // Reads each local agent's Claude Code records (background subagents and shells) with their file
   // times, the busy processes in its tree, and the load. Process names only (ps comm), never arguments.
   scan(cx) {
-    if (this.scanning || checking() || window()?.visible === false) return;
+    if (this.scanning || checking() || (window()?.visible === false && !this.scanCovered)) return;
     this.scanning = true;
     cx.spawn(async (cx) => {
       try {
