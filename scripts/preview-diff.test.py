@@ -61,6 +61,12 @@ class PreviewDiffTests(unittest.TestCase):
             self.assertEqual(crop.size, (60, 40))
         self.assertFalse((self.keep / "preview-files-changed.png").exists(), "no crop for an unchanged preview")
 
+    def test_a_retired_preview_is_removed(self):
+        module.save(self.keep, self.root)
+        (self.root / "preview-files.png").unlink()
+        self.assertEqual(module.compare(self.keep, self.root), [
+            "preview-files.png removed", "preview-tasks.png same", "preview.png same"])
+
     def test_a_new_size_is_a_full_change(self):
         module.save(self.keep, self.root)
         image(self.root / "preview.png", size=(200, 100))

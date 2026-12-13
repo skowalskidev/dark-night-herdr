@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stand-in background work for preview-tasks.png (scripts/workspace.sh --tasks). demo-agent.sh, the stand-in
+# Stand-in background work for preview-tasks.png (scripts/workspace.sh --all). demo-agent.sh, the stand-in
 # `claude`, starts it as its child in a process group of its own and writes the session file. It reports two
 # subagents and five shells (OSC 7501 records) and seeds the files the sidebar reads for each phase, under the
 # stand-in home or this run's own folder in /private/tmp/claude-<uid> (workspace.sh removes both):

@@ -6,6 +6,7 @@
                                     <name> same
                                     <name> changed <x,y,w,h> <percent>%
                                     <name> new
+                                    <name> removed      (committed, no longer in the repo)
                                   and, for each changed one, a crop of the changed box at <dir>/<name>-changed.png
 
 A pixel counts as changed when a channel moves by more than PIXEL; an image counts as changed when more than
@@ -70,7 +71,9 @@ def compare(folder, root=ROOT):
             x, y, w, h, share = box
             after.crop((x, y, x + w, y + h)).save(folder / f"{Path(name).stem}-changed.png")
             lines.append(f"{name} changed {x},{y},{w},{h} {share * 100:.2f}%")
-    return lines
+    present = set(previews(root))
+    lines += [f"{p.name} removed" for p in sorted(folder.glob("preview*.png")) if p.name not in present and not p.stem.endswith("-changed")]
+    return sorted(lines)
 
 
 def main(argv):

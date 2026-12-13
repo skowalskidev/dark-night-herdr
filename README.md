@@ -15,19 +15,15 @@ Herdr on pure black, built around one Orchestrator agent.
 With profiles set up, Team and Spaces each split into a section per profile (here Personal, Acme Labs and a
 folded Client with one agent waiting). Right-click a header to rename it.
 
-![The message field holding three pasted images as thumbnails](preview-images.png)  
-Images pasted into the message field show as thumbnails; hover one for a larger view.
-
-![The message field holding an image thumbnail and two file chips](preview-files.png)  
-Any other file shows as a chip with its type icon and size.
-
-![The Orchestrator's background subagents and shells under it in the sidebar, beside the Load badge](preview-tasks.png)  
+![The Orchestrator's background subagents and shells under it in the sidebar, beside the Load badge, and the message field's skill menu](preview-tasks.png)  
 Each agent's background subagents and shells sit under it, finished ones folded into one row, then its
 busiest processes. A stale shell shows **Stop**, a waiting one **queued** with its reason. The **Load** badge
-beside Agents compares the load with the core count.
+beside Agents compares the load with the core count. In the message field, a slash then words in any order
+lists the matching skills.
 
-![The message field's skill menu listing skills that match two words in any order](preview-skills.png)  
-A slash then words in any order lists the matching skills.
+![The message field holding two pasted images as thumbnails and two file chips](preview-attachments.png)  
+Images pasted into the message field show as thumbnails (hover one for a larger view); any other file shows as
+a chip with its type icon and size.
 
 ## Install with an AI agent
 
@@ -95,6 +91,8 @@ confirms nothing was typed yet.
 Paste an image or drop any readable local file. An image shows as a thumbnail: hover for a larger preview,
 click to open the original. Any other file shows as a chip with its type icon and size: hover a text file for its
 first lines, click to show it in Finder. Use × to remove an attachment.
+A script can paste the clipboard into the field without focusing it: `herdr-app do dark-night-input.import`
+(a slash query it inserts opens the skill list).
 The next draft remains editable during delivery. If delivery is unconfirmed, the affected drafts
 return for review. [Input implementation and verification](scripts/input/README.md).
 
@@ -168,20 +166,20 @@ part of the list has no row here, or a row's image is missing from this README.
 
 | Feature | Preview | Seeded by |
 |---|---|---|
-| Orchestrator first | `preview.png` | stand-in agents and `hc run` children |
-| image thumbnails | `preview-images.png` | `scripts/demo-images/` pasted |
-| file chips | `preview-files.png` | `scripts/demo-files/` pasted |
-| skills by words in any order | `preview-skills.png` | stand-in skills under the stand-in home |
+| Orchestrator first | `preview.png`, `preview-tasks.png` | stand-in agents, and `hc run` children after the first shot |
+| image thumbnails | `preview-attachments.png` | `scripts/demo-images/` pasted |
+| file chips | `preview-attachments.png` | `scripts/demo-files/` pasted |
+| skills by words in any order | `preview-tasks.png` | stand-in skills under the stand-in home |
 | Send button | `preview.png` | none: always shown |
 | subagents | `preview-tasks.png` | `scripts/demo-tasks.sh` records and transcripts |
 | shells | `preview-tasks.png` | `scripts/demo-tasks.sh` records and held output files |
 | busy processes | `preview-tasks.png` | `tile-render` spinning one core |
 | Stop and Undo | `preview-tasks.png` | a stale held shell output (Stop; Undo shows after a click) |
-| PR links | `preview-images.png`, `preview-files.png` | `scripts/demo-gh.sh` (open green, merged purple) |
+| PR links | `preview.png` | `scripts/demo-gh.sh` (open green, merged purple) |
 | Load badge | `preview.png`, `preview-tasks.png` | the machine's real load |
 | Pure black theme | `preview.png` | none |
 | JetBrains Mono | `preview.png` | none |
-| Team section | `preview.png` | Orchestrator and Reviewer tabs per profile, a project's Orchestrator, `role=` labels |
+| Team section | `preview.png` | Orchestrator tabs in profile spaces, Reviewer tabs in the repos they review, a project's Orchestrator, `role=` labels |
 | Profile sections | `preview.png` | `scripts/demo-profile.sh` (Personal, Acme, Client), `scripts/demo-profile-edit.sh` (Acme renamed), `profile=` labels (a remote space), Client folded with its Reviewer waiting |
 | agent counts | `preview.png` | stand-in agents |
 | remote tags | `preview.png` | the stand-in machine `cloud-box` |
@@ -202,13 +200,8 @@ scripts/capture.sh      # copy the live look from Herdr's folder back into this 
 scripts/palette.py      # rewrite palette.md from the theme
 scripts/features.py     # copy the feature list above into RECIPE.md (the herdr.dev card)
 scripts/screenshot.sh   # retake assets/preview.png (terminal colours)
-scripts/workspace.sh    # retake preview.png: installs from this repo into a throwaway window
-scripts/workspace.sh --images   # retake preview-images.png: the same window, three images pasted
-scripts/workspace.sh --files    # retake preview-files.png: an image and two other files pasted
-scripts/workspace.sh --tasks    # retake preview-tasks.png: stand-in background work under the Orchestrator
-scripts/workspace.sh --skills   # retake preview-skills.png: the skill menu for two words in any order
-scripts/workspace.sh --all      # retake every workspace preview above, then show which changed
-scripts/preview-diff.py         # which previews a retake changed: same, new or changed with a crop
+scripts/workspace.sh --all      # retake preview.png, preview-tasks.png and preview-attachments.png from one throwaway window, then show which changed
+scripts/preview-diff.py         # which previews a retake changed: same, new, removed or changed with a crop
 scripts/readme-check.py         # fail a branch that changes what users see without README.md or a preview
 ```
 
@@ -218,16 +211,19 @@ work. `workspace.sh` also uses a stand-in home with neutral repos and worktrees,
 `claude` with hc-run children, and frames Herdr's own render in the window's macOS chrome
 (`scripts/window.swift`). Before shooting, `scripts/settle.py` waits until the terminal keeps its pane's
 size for 1 s, the stand-in has drawn at that width and the agent icons have loaded (30 s, then it fails).
-Every mode seeds what the sidebar reads, with no network and nothing of yours: a stand-in `gh`
-(`scripts/demo-gh.sh`) answers the PR lookups with open and merged PRs. The default mode also sets
-`profile_command` to `scripts/demo-profile.sh` and `profile_edit_command` to `scripts/demo-profile-edit.sh`:
-three profile spaces (Personal, Acme renamed Acme Labs, Client folded with a waiting agent), each with
-Orchestrator and Reviewer tabs labelled `role=`, plus a project space with its own Orchestrator tab and a remote space found by its `profile=` label. With `--tasks` the Orchestrator's stand-in also runs
-`scripts/demo-tasks.sh`: stand-in background records with seeded session, transcript, output and wait-beacon
-files (working, stale with Stop, queued, finished) and one busy process. With `--skills` it seeds stand-in skills. With `--images` it pastes `scripts/demo-images/` (with `--files`, one
-image and `scripts/demo-files/`) into the message field from its own named pasteboard (never your clipboard).
-Every mode brings the window to the front, and again during the waits that need the sidebar's scan if you
-click another app meanwhile; that needs the Automation permission for System Events.
+It opens one window, seeds it once and takes its three shots by changing what shows, with no network and
+nothing of yours: a stand-in `gh` (`scripts/demo-gh.sh`) answers the PR lookups with open and merged PRs,
+`profile_command` runs `scripts/demo-profile.sh` and `profile_edit_command` `scripts/demo-profile-edit.sh`.
+Three profile spaces (Personal at the home folder, Acme renamed Acme Labs, Client folded with a waiting
+agent) hold the Orchestrator tabs, each Reviewer is a tab in the repo it reviews, Acme's project space has its
+own Orchestrator tab, and a remote space is found by its `profile=` label. After the first shot the leads get
+their `hc run` children and the Orchestrator's stand-in starts `scripts/demo-tasks.sh` (stand-in background records with seeded session,
+transcript, output and wait-beacon files: working, stale with Stop, queued, finished, and one busy process)
+and the message field gets a skill query, then the rest of the message with `scripts/demo-images/` and
+`scripts/demo-files/`, from its own named pasteboard (never your clipboard). The stand-in home is cached in
+`/tmp/dns/<hash of the seed scripts>` and reused while they are unchanged. The window opens behind
+yours and never comes to the front: it fills the message field with the input mod's `import` command, and the
+Agents sidebar scans though the window is covered.
 Both need Herdr on macOS; `workspace.sh` also needs swiftc, screen recording allowed for your terminal and an
 unlocked screen (it stops at once when the screen is locked). `node mods/roles.test.mjs` tests the role rules.
 

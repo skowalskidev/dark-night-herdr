@@ -39,9 +39,9 @@ DO merge a finished, tested change to `main` and deploy it to the live Herdr ins
 
 DO update `README.md` and retake the affected previews in the same PR whenever a change alters what a user
 sees in Herdr, or how the repo is installed or used. Retake with the repo's scripts, which use a throwaway
-window and never the live Herdr: `scripts/workspace.sh` (`preview.png`), `--images`, `--files`, `--tasks`
-(`preview-images.png`, `preview-files.png`, `preview-tasks.png`) and `scripts/screenshot.sh`
-(`assets/preview.png`). Add a `--<mode>` to `workspace.sh` for a new visible feature no preview shows. Run
+window and never the live Herdr: `scripts/workspace.sh --all` (`preview.png`, `preview-tasks.png`,
+`preview-attachments.png`) and `scripts/screenshot.sh` (`assets/preview.png`). Show a new visible feature in
+one of the three workspace shots rather than adding a fourth. Run
 `scripts/features.py` after editing the feature block (herdr.dev shows 500 characters).
 
 `scripts/readme-check.py` fails a branch that changes `mods/`, `layouts/`, `themes/`, `extras/`,
@@ -50,24 +50,10 @@ previews truly stay right, add a commit message line `README: unchanged, <why>`.
 
 ## Refresh previews from seed
 
-DO retake every workspace preview with one command; it seeds every scenario into a throwaway window (stand-in
-home, agents, repos, `gh`, profile and profile-edit commands, `profile=` labels, skills, background-task files)
-and never touches the live Herdr:
-
-```sh
-bash scripts/workspace.sh --all
-```
-
-Expect `wrote <path>` for `preview.png`, `preview-images.png`, `preview-files.png`, `preview-tasks.png` and
-`preview-skills.png`, then a table from `scripts/preview-diff.py` against the committed previews, exit 0. It
-needs the Mac unlocked (a locked screen stops it at once) and brings its window to the front while it waits.
-Read the table: a `same` preview needs no look, so never open it. Open only the crops it names for `changed`
-lines (`<folder>/<preview>-changed.png`) and any `new` image, and check what README.md's "What each preview
-shows" table maps there is visible and not clipped. `same` means under 0.1% of pixels moved (a clock, the live
-Load badge).
+The capture command is `bash scripts/workspace.sh --all`.
 
 DO make a change that adds a visible feature add its seed stub (in `scripts/workspace.sh` or a
-`scripts/demo-*.sh` it calls), a row in that table and a preview showing it, in the same PR.
+`scripts/demo-*.sh` it calls), a row in README.md's "What each preview shows" table and a shot showing it, in the same PR.
 `scripts/features.py --check` fails when a part of the README feature list has no row there.
 
 DO update this file in the same change whenever Simon asks for a change to how Herdr behaves or how this repo ships.
