@@ -1,4 +1,5 @@
-// Agent roles (Orchestrator, Reviewer): which spaces hold the designated role agents.
+// Agent roles (Orchestrator, Reviewer): which agents are the designated role agents (a role= label), and
+// which spaces carry a role's mark.
 // Pure, so it runs under node for the test; the mods pass Herdr's functions in.
 // Where the roles live: settings.json "agent_roles" (a path; "~/" is the home folder, a relative path is
 // inside Herdr's folder), else agent-roles.json in Herdr's folder. One file, read live.
@@ -25,6 +26,51 @@ export function roleIndex(roles, spaceName) {
 
 export function roleFor(roles, spaceName) {
   return roles[roleIndex(roles, spaceName)]?.role ?? null;
+}
+
+// A terminal label's value: Herdr gives labels as { key: value } (or "key=value" strings).
+function labelOf(labels, key) {
+  if (Array.isArray(labels)) {
+    const hit = labels.find((l) => typeof l === "string" && l.startsWith(key + "="));
+    return hit ? hit.slice(key.length + 1).trim() || null : null;
+  }
+  const v = labels && typeof labels === "object" ? labels[key] : null;
+  return typeof v === "string" && v.trim() ? v.trim() : null;
+}
+
+// An agent's role: its terminal's `role=` label (the role's id or its name, any case), else, unlabelled, a
+// space or tab named exactly as the role's space (the owner's existing role spaces). -1: a worker.
+// agent: { labels, space: its space's name, tab: its tab's name }.
+export function agentRoleIndex(roles, agent) {
+  const given = labelOf(agent?.labels, "role");
+  if (given) {
+    const want = given.toLowerCase();
+    return roles.findIndex((r) => r.role.toLowerCase() === want || r.space.toLowerCase() === want);
+  }
+  const bySpace = roleIndex(roles, agent?.space);
+  return bySpace >= 0 ? bySpace : roleIndex(roles, agent?.tab);
+}
+
+// Every agent's role at once, one per profile: a labelled agent always has its label's role; an unlabelled one
+// has the role its space or tab names only when its profile has no labelled agent of that role. After a
+// handover the labels move to the successor, so the old agent, still in its tab named "Orchestrator", is an
+// ordinary worker. agents: [{ address, labels, space, tab, profile }] (profile: its profile's name, or null).
+// → Map address → role index (-1: a worker).
+export function agentRoles(roles, agents) {
+  const out = new Map(), held = new Set();
+  const key = (i, a) => i + "\u0000" + (a.profile ?? "");
+  for (const a of agents ?? []) {
+    if (!labelOf(a?.labels, "role")) continue;
+    const i = agentRoleIndex(roles, a);
+    out.set(a.address, i);
+    if (i >= 0) held.add(key(i, a));
+  }
+  for (const a of agents ?? []) {
+    if (out.has(a.address)) continue;
+    const i = agentRoleIndex(roles, a);
+    out.set(a.address, i >= 0 && held.has(key(i, a)) ? -1 : i);
+  }
+  return out;
 }
 
 // Reads the roles now. Mods call it from init inside cx.spawn (Herdr: host calls belong in init).

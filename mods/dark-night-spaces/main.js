@@ -1,12 +1,16 @@
-// Workspace spaces: stable colored avatars, worktrees under their checkout,
-// grouped by machine when more than one is known. After a space's name, the repo
+// Workspace spaces: stable colored avatars, worktrees under their checkout, grouped by profile when more than
+// one profile shows (a `profile` label on a space's terminals, on any machine, else settings.json's
+// profile_command for this computer's: mods/profiles.js), and the spaces with no profile by machine when more
+// than one is known. After a space's name, the repo
 // its first terminal is in now, only where unusual: branch, ahead/behind. Agent state lives in the agents list, not here. Click to
 // switch, right-click for its menu, drag to reorder.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, readTextFile, home, appHome } from "herdr";
+import { v_flex, h_flex, ScrollHandle, InputState } from "gpui-base";
+import { spaces, machines, panes, terminals, agents, run, openOverlay, exec, hc, theme, shared, setShared, props, watchFolder, window, layout, readTextFile, home, appHome } from "herdr";
 import { roleFor, followRoles } from "./roles.js";
+import { readCommands, commandArgs, parseProfile, groupByProfile, pickProfile, spaceLabelProfiles } from "./profiles.js";
+import { profileHeader, profileDivider, openProfileMenu, profileMenu, saveProfileLabel } from "./profile-ui.js";
 import { machineOf, needsAttention, statusColor, attentionGlyph, styleRow } from "./sidebar.js";
 
 // Agent roles (Orchestrator, Reviewer) come from the config's one source; each gets the remote cloud's
@@ -53,6 +57,8 @@ const FALLBACK = 60000;
 // run out of the app's open files (256 when started from the Dock on macOS) or
 // past a machine core's 16 running execs, and those spaces wait for FALLBACK.
 const AT_ONCE = 6;
+// The profile command gets this long per folder; a hung one then counts as no profile.
+const PROFILE_TIMEOUT = 5000;
 
 // Both runs, finished: a place isn't done while one of its runs still holds a slot.
 async function both(a, b) {
@@ -82,6 +88,7 @@ export function glyph(status) {
 
 export default class Spaces extends View {
   init(_props, cx) {
+    if (props()?.profileMenu) return;   // the profile header menu (mods/profile-ui.js)
     cx.spawn(async (cx) => followRoles({ home, appHome, readTextFile, watchFolder }, (r) => { roles = r; cx.notify(); }));
     this.git = {}; // where() -> { name, branch, ahead, behind, repo, linked }, null: not a repo
     this.checked = {}; // where() -> when it was last looked at
@@ -106,8 +113,22 @@ export default class Spaces extends View {
       for (const state of Object.values(this.reconnecting)) state.busy = false;
     } catch { this.reconnecting = {}; }
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
+    // Profiles: settings.json's profile_command (null: none), what it said for each local folder (null: no
+    // profile), folders to ask again without a git look, and the folded profile sections.
+    this.profileCommand = null;
+    this.profileEdit = null;   // settings.json's profile_edit_command: the header menu shows only with it
+    this.profiles = {};
+    this.profilePending = new Set();
+    this.profileRev = shared("profiles.rev");   // changes after an edit: ask every place again
+    this.renameAt = shared("profiles.renaming")?.at ?? null;
+    this.renaming = null;   // the profile whose header is a text field
+    this.renameInput = InputState.new({});
+    this.renameInput.on("submit", (_e, cx) => this.saveRename(cx));
+    this.renameInput.on("blur", (_e, cx) => { if (this.renaming && !this.renaming.saving) { this.renaming = null; cx.notify(); } });
+    try { this.profileFolded = new Set(JSON.parse(localStorage.getItem("profiles.folded") ?? "[]")); } catch { this.profileFolded = new Set(); }
     this.refreshMachines(cx);
-    cx.timer.every(15000, cx => this.refreshMachines(cx));
+    this.readProfileCommand(cx);
+    cx.timer.every(15000, cx => { this.refreshMachines(cx); this.readProfileCommand(cx); });
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => this.checkNew(cx));
   }
@@ -118,6 +139,7 @@ export default class Spaces extends View {
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
     const due = this.due(now, sp, panes());
     if (due.size) this.refreshGit(due, cx);
+    this.checkProfileEvents(sp, cx);
     if (sp.some((s) => !this.shown.has(s.id)) || this.orderingDue(now)) cx.notify();
   }
 
@@ -134,6 +156,8 @@ export default class Spaces extends View {
       delete this.checked[k];
       this.unsure.delete(k);
     }
+    const folders = new Set([...keys].filter((k) => !JSON.parse(k)[0]).map((k) => JSON.parse(k)[1]));
+    for (const f of Object.keys(this.profiles)) if (!folders.has(f)) delete this.profiles[f];
     const repos = new Set(Object.values(this.git).filter(Boolean).map((g) => g.repo));
     for (const [repo, pending] of this.watching) if (!repos.has(JSON.stringify([null, repo]))) {
       this.watching.delete(repo);
@@ -225,18 +249,84 @@ export default class Spaces extends View {
     });
   }
 
-  // One look at a time, each place once however often it was asked for meanwhile.
-  refreshGit(keys, cx) {
+  // An edit saved (ask every local place again, keeping what shows until the answers come) or a Rename
+  // asked for this list's header (its text field takes the keyboard).
+  checkProfileEvents(sp, cx) {
+    const rev = shared("profiles.rev");
+    if (rev !== this.profileRev) {
+      this.profileRev = rev;
+      const ps = panes();
+      const local = sp.filter((s) => !machineOf(s) && place(s, ps)).map((s) => where(s, ps));
+      if (this.profileCommand && local.length) this.refreshGit(new Set(), cx, new Set(local));
+    }
+    const ask = shared("profiles.renaming");
+    if (ask?.at && ask.at !== this.renameAt) {
+      this.renameAt = ask.at;
+      if (ask.where !== "spaces") return;
+      this.renaming = { name: ask.name, saving: false };
+      this.renameInput.set_value(ask.label ?? ask.name);
+      this.renameInput.set_selected_range({ start: 0, end: (ask.label ?? ask.name).length });
+      this.renameInput.focus();
+      cx.notify();
+    }
+  }
+
+  saveRename(cx) {
+    const r = this.renaming;
+    if (!r || r.saving) return;
+    r.saving = true;
+    const value = this.renameInput.value();
+    cx.spawn(async (cx) => {
+      await saveProfileLabel(r.name, value);   // a failed edit leaves the old label showing
+      if (this.renaming === r) this.renaming = null;
+      cx.notify();
+    });
+  }
+
+  renameKey(e, cx) {
+    if (e.key !== "escape" || !this.renaming) return;
+    cx.stop_propagation();
+    this.renaming = null;
+    this.renameInput.blur();
+    cx.notify();
+  }
+
+  // settings.json's profile_command, read again with the machines. A new or removed command forgets every
+  // profile and asks again for each local place (no git look).
+  readProfileCommand(cx) {
+    cx.spawn(async (cx) => {
+      const { command, edit } = await readCommands({ appHome, readTextFile });
+      if (edit !== this.profileEdit) { this.profileEdit = edit; cx.notify(); }
+      if (command === this.profileCommand) return;
+      this.profileCommand = command;
+      this.profiles = {};
+      const ps = panes();
+      const local = spaces().filter((s) => !machineOf(s) && place(s, ps)).map((s) => where(s, ps));
+      if (command && local.length) this.refreshGit(new Set(), cx, new Set(local));
+      cx.notify();
+    });
+  }
+
+  // One look at a time, each place once however often it was asked for meanwhile. A place's git look is
+  // followed by its profile; `profileOnly` places get the profile alone. Both share the AT_ONCE slots.
+  refreshGit(keys, cx, profileOnly = []) {
     for (const k of keys) this.pending.add(k);
+    for (const k of profileOnly) this.profilePending.add(k);
     if (this.refreshing) return;
     this.refreshing = true;
     cx.spawn(async (cx) => {
-      while (this.pending.size) {
-        const keys = [...this.pending];
+      while (this.pending.size || this.profilePending.size) {
+        const keys = [...this.pending].map((k) => [k, true]);
+        for (const k of this.profilePending) if (!this.pending.has(k)) keys.push([k, false]);
         this.pending.clear();
+        this.profilePending.clear();
         let next = 0;
         await Promise.all(Array.from({ length: Math.min(AT_ONCE, keys.length) }, async () => {
-          while (next < keys.length) await this.check(keys[next++], cx);
+          while (next < keys.length) {
+            const [k, git] = keys[next++];
+            if (git) await this.check(k, cx);
+            await this.resolveProfile(k);
+          }
         }));
       }
       this.refreshing = false;
@@ -280,6 +370,16 @@ export default class Spaces extends View {
       this.git[key] ??= null;
       this.unsure.add(key);
     }
+  }
+
+  // A local place's profile from settings.json's profile_command; remote places are never asked.
+  async resolveProfile(key) {
+    const [on, folder] = JSON.parse(key);
+    const command = this.profileCommand;
+    if (on || !folder || !command) return;
+    let profile = null;
+    try { profile = parseProfile(await exec("/bin/sh", commandArgs(command, folder), { timeout: PROFILE_TIMEOUT })); } catch {}
+    if (this.profileCommand === command) this.profiles[folder] = profile;
   }
 
   watch(repo, cx) {
@@ -354,14 +454,42 @@ export default class Spaces extends View {
     return out.filter(r => this.shown.has(r.w.id));
   }
 
-  // The rows, under a header per machine once one isn't this computer.
+  // The rows: a section per profile when more than one shows (each keeps its spaces together whatever
+  // machine they run on, a remote row naming its machine), then the spaces with no profile under a header per
+  // machine once one isn't this computer. With one profile or none, exactly the machine grouping.
   grouped(t, collapsed) {
     const rows = this.ordered();
+    const ps = panes();
     const draw = (r) => (collapsed ? this.compact(r, t) : this.row(r, t));
+    this.activeAt = -1;
+    let labelled = new Map();
+    try { labelled = spaceLabelProfiles({ spaces: spaces(), panes: ps, terminals: terminals() }); } catch { labelled = new Map(); }
+    const profileOf = (r) => pickProfile(labelled.get(r.w.id), machineOf(r.w) ? null : this.profiles[place(r.w, ps)]);
+    const { headers, sections } = groupByProfile(rows, profileOf);
+    if (!headers) return this.machineGroups(rows, t, collapsed, draw, { offset: 0, onlyUsed: false });
+    const items = [];
+    const live = agents();
+    sections.filter((section) => section.name !== null).forEach((section, n) => {
+      if (n > 0) items.push(profileDivider(t, `profile-divider-${section.name}`, collapsed));
+      const mine = section.rows;
+      const ids = new Set(mine.map((r) => r.w.id));
+      const waiting = live.filter((a) => ids.has(a.space) && needsAttention(a.status)).length;
+      items.push(this.profileHead(section, collapsed, t, waiting));
+      if (this.profileFolded.has(section.name)) return;
+      const at = mine.findIndex((r) => r.w.active);
+      if (at >= 0) this.activeAt = items.length + at;
+      items.push(...mine.map((r) => (collapsed ? this.compact(r, t) : this.row(r, t, { machineName: true }))));
+    });
+    const rest = sections.find((section) => section.name === null)?.rows ?? [];
+    return [...items, ...this.machineGroups(rest, t, collapsed, draw, { offset: items.length, onlyUsed: true })];
+  }
+
+  // Rows under a header per machine once one isn't this computer. offset: children drawn above these (where
+  // the active row lands counts them). onlyUsed: below profile sections, so only what has rows or needs you.
+  machineGroups(rows, t, collapsed, draw, { offset, onlyUsed }) {
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
-    this.activeAt = -1;
-    let before = 0;
+    let before = offset;
     const remote = [...new Set([...rows.map(r => machineOf(r.w)).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
     const loading = m => {
       const layout = machines().find(k => k.name === m)?.layout;
@@ -369,13 +497,24 @@ export default class Spaces extends View {
         || spaces().some(s => machineOf(s) === m && !this.shown.has(s.id));
     };
     const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
+    const plain = (list) => ({ items: list.map(draw), active: list.findIndex((r) => r.w.active) });
     if (!remote.length) {
-      if (loading(null) && !rows.length) return [loadingRow(null)];
-      this.activeAt = rows.findIndex(r => r.w.active);
-      return rows.map(draw);
+      if (!onlyUsed && loading(null) && !rows.length) return [loadingRow(null)];
+      if (onlyUsed && !rows.length) return [];
+      const { items, active } = plain(rows);
+      const lead = onlyUsed ? [this.profileGap(collapsed, t)] : [];
+      if (active >= 0) this.activeAt = before + lead.length + active;
+      return [...lead, ...items];
     }
-    const machineNames = [null, ...remote];
-    return machineNames.flatMap((m) => {
+    // Under profile sections, only machines with a space of no profile keep a header, and those that need
+    // something (asleep, rebuilt, a login), so their state stays in view.
+    const needs = (m) => {
+      const machine = this.machines.find(k => k.name === m);
+      return Boolean(this.reconnecting[m]) || (machine && machine.state !== "connected");
+    };
+    const machineNames = [null, ...remote].filter((m) => !onlyUsed || rows.some((r) => machineOf(r.w) === m) || (m && needs(m)));
+    if (onlyUsed && machineNames.length) before += 1;   // the divider above them
+    const groups = machineNames.flatMap((m) => {
       const mine = rows.filter((r) => machineOf(r.w) === m);
       const repair = this.reconnecting[m];
       const machine = this.machines.find(k => k.name === m) ?? repair?.machine;
@@ -429,12 +568,39 @@ export default class Spaces extends View {
             .text_size(11).text_color(t.foreground).bg(t.raised).cursor_pointer().hover(s => s.bg(t.hover))
             .on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(login); this.copiedLogin = login; cx.notify(); })
             .child(this.copiedLogin === login ? "Copied" : "Copy")))] : [];
-      const items = [cell(head), ...guidance, ...(folded ? [] : mine.length ? mine.map(draw) : [loading(m) ? loadingRow(m) : cell(empty)])];
-      const first = folded ? -1 : mine.findIndex(r => r.w.active);
+      const body = plain(mine);
+      const items = [cell(head), ...guidance, ...(folded ? [] : mine.length ? body.items : [loading(m) ? loadingRow(m) : cell(empty)])];
+      const first = folded ? -1 : body.active;
       if (first >= 0) this.activeAt = before + 1 + guidance.length + first;
       before += items.length;
       return items;
     });
+    return onlyUsed && groups.length ? [profileDivider(t, "profile-machines", collapsed), ...groups] : groups;
+  }
+
+  // A profile's section header (mods/profile-ui.js): folded and unfolded like a machine's (kept in
+  // profiles.folded); right-click for Rename and Colour when settings.json has profile_edit_command.
+  profileHead(section, collapsed, t, waiting = 0) {
+    const folded = this.profileFolded.has(section.name);
+    const head = profileHeader(t, section, {
+      id: `profile-${section.name}`, collapsed, folded, waiting,
+      onToggle: (cx) => {
+        folded ? this.profileFolded.delete(section.name) : this.profileFolded.add(section.name);
+        localStorage.setItem("profiles.folded", JSON.stringify([...this.profileFolded]));
+        cx.notify();
+      },
+      onMenu: this.profileEdit ? () => openProfileMenu(section, "spaces") : null,
+      rename: !collapsed && this.renaming?.name === section.name ? this.renameInput : null,
+      onRenameKey: (e, cx) => this.renameKey(e, cx),
+    });
+    return collapsed ? railCell(head.mt(4).w(RAIL_CELL)) : head;
+  }
+
+  // Before the spaces with no profile: a rule instead of a header.
+  profileGap(collapsed, t) {
+    const rule = div().h(1).bg(t.border ?? t.hover);
+    return h_flex().id("profile-none").h(14).flex_none().items_center().justify_center().px(collapsed ? 0 : 8)
+      .child(collapsed ? rule.w(RAIL_CELL - 12) : rule.flex_1());
   }
 
   // Only what's unusual, after the name: "herdr \u00b7 spike \u21912 \u21931". The repo or
@@ -466,7 +632,9 @@ export default class Spaces extends View {
       .when(g.behind > 0, (el) => el.child(div().flex_none().text_color(t.ansi1).child(`\u2193${g.behind}`)));
   }
 
-  row({ w, i, g, tree }, t) {
+  // opts.machineName: in a profile section, a remote row names its machine after the cloud.
+  row({ w, i, g, tree }, t, opts = {}) {
+    const name = w.name;
     const on = w.active;
     const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
     const colors = shared("space.colors") ?? {};
@@ -517,10 +685,11 @@ export default class Spaces extends View {
           .gap(9)
           .items_center()
           .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
-          .when(!tree, el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(w.name))))
-          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(w.active ? t.foreground : tree ? t.muted : role ? t[role] ?? t.accent : t.foreground).child(w.name))
+          .when(!tree, el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(name))))
+          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(w.active ? t.foreground : tree ? t.muted : role ? t[role] ?? t.accent : t.foreground).child(name))
           .when(Boolean(role), el => el.child(svg(`mods/dark-night-spaces/${role}.svg`).size(13).flex_none().text_color(t[role] ?? t.accent)))
           .when(Boolean(machineOf(w)), el => el.child(svg("mods/dark-night-spaces/cloud.svg").size(13).flex_none().text_color(t.remote ?? t.accent)))
+          .when(Boolean(machineOf(w)) && Boolean(opts.machineName), el => el.child(div().flex_none().text_size(11).text_color(t.remote ?? t.accent).child(machineOf(w))))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
       );
   }
@@ -542,6 +711,7 @@ export default class Spaces extends View {
 
   render() {
     const t = theme();
+    if (props()?.profileMenu) return profileMenu(t, { ...props().profileMenu, overlay: props().overlay });
     const collapsed = narrow();
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
     const sp = spaces();

@@ -1,15 +1,27 @@
 #!/usr/bin/env bash
 # A stand-in coding agent for the workspace preview: reports its status to Herdr (OSC 7501) and shows a
-# short, neutral session. Usage: scripts/demo-agent.sh <working|idle|done> [transcript] [title] [tasks home]
-# Run it as `claude` (workspace.sh links that name to bash) so Herdr shows the Claude icon; the title is
-# what an agent names its tab. With a tasks home (workspace.sh --tasks) it also starts scripts/demo-tasks.sh
-# under the same `claude` name, as its stand-in background subagents and shells.
+# short, neutral session. Usage: scripts/demo-agent.sh <working|idle|done|blocked> [transcript] [title] [tasks home]
+# Run it as `claude` (workspace.sh links that name to bash) so Herdr shows the Claude icon, or as `codex` for
+# the Codex icon; the title is what an agent names its tab. With a tasks home it writes its Claude Code session file
+# (~/.claude/sessions/<its pid>.json: this process is the `claude` the Agents sidebar finds under the pane's
+# shell) and starts scripts/demo-tasks.sh as its child, in a process group of its own as Claude Code starts
+# its shells, so the sidebar can offer Stop for that child's stale shell.
 # With transcript it draws nothing until a key arrives (workspace.sh sends one once the pane's size has
 # settled), then draws at the terminal's current width and again on every resize, like a real agent.
 state="${1:-idle}"; e=$'\e'; r="$e[0m"; d="$e[90m"
-printf '%s]7501;state=%s:app=claude-code\a' "$e" "$state"
+# The agent it reports is the name it runs as: `codex` reports Codex, anything else Claude Code.
+case "$(basename "$(ps -o comm= -p $$)")" in codex) app=codex ;; *) app=claude-code ;; esac
+printf '%s]7501;state=%s:app=%s\a' "$e" "$state" "$app"
 [ -n "${3:-}" ] && printf '%s]0;%s\a' "$e" "$3"
-if [ -n "${4:-}" ]; then "$BASH" "$(dirname "$0")/demo-tasks.sh" "$4/bin/tile-render" & fi   # one process: the agent's own child
+if [ -n "${4:-}" ]; then
+  # The session file at once, as Claude Code writes it at start (the sidebar reads it once per process); the
+  # work waits for <tasks home>/.start-tasks (workspace.sh makes it after its first shot).
+  mkdir -p "$HOME/.claude/sessions"
+  printf '{"sessionId":"demo-session","cwd":"%s"}\n' "$PWD" > "$HOME/.claude/sessions/$$.json"
+  # The waiting process is plain bash, so the sidebar still finds this one as the only `claude`.
+  /bin/bash -c 'while [ ! -e "$1/.start-tasks" ]; do sleep 0.5; done
+exec perl -e "setpgrp(0, 0); exec @ARGV" /bin/bash "$2" "$1/bin/tile-render"' start-tasks "$4" "$(dirname "$0")/demo-tasks.sh" &
+fi
 [ "${2:-}" = transcript ] || exec sleep 3600
 
 draw() {  # the session's last screenful, its input box on the bottom rows, as an agent with history shows it

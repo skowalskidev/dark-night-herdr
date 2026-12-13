@@ -5,10 +5,10 @@
 //                                          the sidebar draws agent icons
 //   window frame <frame.png> <window.png> <out.png>
 //     Put Herdr's own current frame (herdr-app shot) into the window's macOS chrome. window.png is
-//     `screencapture -o -l` of the same window: its rounded corners and title-bar buttons are the
-//     system's, but a window in the background is not repainted, so its content is stale. The output takes
-//     the corners' transparency and the buttons' places from window.png, the content from frame.png, and
-//     colours the buttons as macOS does for the window in front (close, minimise, zoom).
+//     `screencapture -o -l` of the same window: its rounded corners are the system's, but a window in the
+//     background is not repainted, so its content and grey buttons are stale. The output takes the corners'
+//     transparency from window.png and the content from frame.png, and draws the title-bar buttons where and
+//     as macOS does for the window in front (close, minimise, zoom).
 //   window paste <pasteboard> <file>... | window paste <pasteboard> --text <text>
 //     Fill a named pasteboard (never the general one) with images (.png), other files or text, for the
 //     message field's helper to read as a paste.
@@ -66,32 +66,21 @@ case (5, "frame"):
         for c in 0..<4 { out[i + c] = UInt8(Int(frame.px[i + c]) * al / 255) }
     }
 
-    // Buttons: in the top-left corner, where the window differs from the frame. Group them by column gaps.
-    let bw = w * 8 / 100, bh = h * 7 / 100
-    var diff = [Int](repeating: 0, count: bw * bh)
-    var columns = [Bool](repeating: false, count: bw)
-    for y in 0..<bh { for x in 0..<bw {
-        let i = (y * w + x) * 4
-        guard win.px[i + 3] == 255 else { continue }
-        let d = (0..<3).map { abs(Int(win.px[i + $0]) - Int(frame.px[i + $0])) }.max()!
-        if d > 12 { diff[y * bw + x] = d; columns[x] = true }
-    }}
-    var groups: [(Int, Int)] = []
-    var x = 0
-    while x < bw {
-        if columns[x] { let s = x; while x < bw && columns[x] { x += 1 }; groups.append((s, x)) } else { x += 1 }
-    }
-    guard groups.count == 3 else { fail("found \(groups.count) title-bar buttons in the window capture, not 3") }
+    // Buttons: drawn where macOS puts them (12 pt circles, centres 20 pt apart, 23.75 pt down; measured from a
+    // window in front), coloured as for the window in front. The window's own capture cannot show them: a
+    // window behind others is not repainted, and its buttons are grey.
+    let scale = Double(w) / 1440.0, radius = 6.0 * scale
     let colours: [(Int, Int, Int)] = [(0xFF, 0x5F, 0x57), (0xFE, 0xBC, 0x2E), (0x28, 0xC8, 0x40)]
-    for (g, (x0, x1)) in groups.enumerated() {
-        var top = 1
-        for y in 0..<bh { for x in x0..<x1 { top = max(top, diff[y * bw + x]) } }
-        let (r, gg, b) = colours[g]
-        for y in 0..<bh { for x in x0..<x1 {
-            let d = diff[y * bw + x]; guard d > 0 else { continue }
-            let t = min(1.0, Double(d) / Double(top)), i = (y * w + x) * 4
-            for (c, v) in [r, gg, b].enumerated() { out[i + c] = UInt8(Double(out[i + c]) * (1 - t) + Double(v) * t) }
-        }}
+    for (n, (r, g, b)) in colours.enumerated() {
+        let cx = (18.75 + 20.0 * Double(n)) * scale, cy = 23.75 * scale
+        for y in max(0, Int(cy - radius) - 2)..<min(h, Int(cy + radius) + 3) {
+            for x in max(0, Int(cx - radius) - 2)..<min(w, Int(cx + radius) + 3) {
+                let d = ((Double(x) + 0.5 - cx) * (Double(x) + 0.5 - cx) + (Double(y) + 0.5 - cy) * (Double(y) + 0.5 - cy)).squareRoot()
+                let t = max(0.0, min(1.0, radius + 0.5 - d)), i = (y * w + x) * 4
+                guard t > 0 else { continue }
+                for (c, v) in [r, g, b].enumerated() { out[i + c] = UInt8(Double(out[i + c]) * (1 - t) + Double(v) * t) }
+            }
+        }
     }
 
     out.withUnsafeMutableBytes { buf in

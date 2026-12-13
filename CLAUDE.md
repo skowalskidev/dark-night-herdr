@@ -14,6 +14,8 @@ DO merge a finished, tested change to `main` and deploy it to the live Herdr ins
    python3 scripts/settings.test.py
    python3 scripts/readme-check.test.py
    python3 scripts/readme-check.py
+   python3 scripts/features.test.py
+   python3 -I scripts/preview-diff.test.py
    python3 scripts/features.py --check
    ```
 
@@ -37,18 +39,29 @@ DO merge a finished, tested change to `main` and deploy it to the live Herdr ins
 
 DO update `README.md` and retake the affected previews in the same PR whenever a change alters what a user
 sees in Herdr, or how the repo is installed or used. Retake with the repo's scripts, which use a throwaway
-window and never the live Herdr: `scripts/workspace.sh` (`preview.png`), `--images`, `--files`, `--tasks`
-(`preview-images.png`, `preview-files.png`, `preview-tasks.png`) and `scripts/screenshot.sh`
-(`assets/preview.png`). Add a `--<mode>` to `workspace.sh` for a new visible feature no preview shows. Run
+window and never the live Herdr: `scripts/workspace.sh --all` (`preview.png`, `preview-tasks.png`,
+`preview-attachments.png`) and `scripts/screenshot.sh` (`assets/preview.png`). Show a new visible feature in
+one of the three workspace shots rather than adding a fourth. Run
 `scripts/features.py` after editing the feature block (herdr.dev shows 500 characters).
 
 `scripts/readme-check.py` fails a branch that changes `mods/`, `layouts/`, `themes/`, `extras/`,
 `scripts/install.sh` or `scripts/input/` without touching `README.md` or a preview. When the README and
 previews truly stay right, add a commit message line `README: unchanged, <why>`.
 
+## Refresh previews from seed
+
+The capture command is `bash scripts/workspace.sh --all`.
+
+DO make a change that adds a visible feature add its seed stub (in `scripts/workspace.sh` or a
+`scripts/demo-*.sh` it calls), a row in README.md's "What each preview shows" table and a shot showing it, in the same PR.
+`scripts/features.py --check` fails when a part of the README feature list has no row there.
+
 DO update this file in the same change whenever Simon asks for a change to how Herdr behaves or how this repo ships.
 
 ## Agents sidebar guards
+
+- Role agents are tabs in their profile's space, found by a `role=` label (an exact space or tab name only as the fallback, and only while that profile has no labelled agent of the role: after a handover the old agent is an ordinary row); one Orchestrator per profile, no per-project ones; a space is a place, never a role. Quiet tabs go away only through Herdr's `tab.settle`, never closed or ended (`mods/settle.js`).
+- Profiles never depend on a space's name: a `profile=` label, else `profile_command` on this computer, else none. A missing or broken label, command or setting must leave today's sidebar (`mods/profiles.js` and its tests). Rename passes the name and label to `profile_edit_command` as `$1 $2` only. No profile colours, by Simon's call.
 
 - Stop signals only a stale shell task's own process group, led by a direct child of the agent's `claude`, and re-checks it right before the signal (`stopGroup`, `groupStillOwned` in `mods/background.js`). Keep both and their tests.
 - PR links ask `gh` at most once per branch per 5 min, a few per scan, one call at a time (`prLookupsDue`). Never poll per render.

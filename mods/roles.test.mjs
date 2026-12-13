@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, watch } fr
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseRoles, roleFor, rolesFile, readRoles, followRoles } from "./roles.js";
+import { agentRoleIndex, agentRoles, parseRoles, roleFor, rolesFile, readRoles, followRoles } from "./roles.js";
 
 setTimeout(() => { console.error("roles.test: no roles update within 5 s (stale roles kept?)"); process.exit(1); }, 5000).unref();
 
@@ -45,5 +45,48 @@ assert.equal(roleFor(await wait, "Star chart"), "reviewer");
 wait = next(); rmSync(file);
 assert.equal(roleFor(await wait, "Star chart"), null, "a removed file must clear the marks");
 rmSync(home, { recursive: true });
+// A role agent: its role= label first (id or name, any case), else a space or tab named exactly as the role.
+{
+  const roles = example;
+  const at = (agent) => agentRoleIndex(roles, agent);
+  assert.equal(at({ labels: { role: "orchestrator", profile: "acme" }, space: "Acme", tab: "Orchestrator" }), 0);
+  assert.equal(at({ labels: { role: "Reviewer" }, space: "Acme", tab: "x" }), 1, "the role's name, any case");
+  assert.equal(at({ labels: ["role=reviewer"], space: "Acme", tab: "x" }), 1, "k=v labels");
+  assert.equal(at({ labels: { role: "worker" }, space: "Orchestrator", tab: "Orchestrator" }), -1, "a label that names no role wins");
+  assert.equal(at({ labels: {}, space: "Orchestrator", tab: "2" }), 0, "unlabelled: the exact space name");
+  assert.equal(at({ labels: null, space: "Personal", tab: "Reviewer" }), 1, "unlabelled: the exact tab name");
+  for (const agent of [{ labels: {}, space: "Acme Orchestrator", tab: "Orchestrator notes" }, { space: "Acme", tab: "3" }, {}, null])
+    assert.equal(at(agent), -1, JSON.stringify(agent));
+}
+
+// One role agent per profile: a labelled agent always holds its role; an unlabelled one named after a role holds
+// it only while its profile has no labelled agent of that role (after a handover the old one is a worker).
+{
+  const roles = example;
+  const of = (agents) => Object.fromEntries(agentRoles(roles, agents));
+  assert.deepEqual(of([
+    { address: "codex", labels: { role: "orchestrator", profile: "acme" }, space: "Acme", tab: "Codex", profile: "acme" },
+    { address: "old", labels: {}, space: "Acme", tab: "Orchestrator", profile: "acme" },
+  ]), { codex: 0, old: -1 }, "handover: the labelled successor only");
+  assert.deepEqual(of([
+    { address: "old", labels: {}, space: "Acme", tab: "Orchestrator", profile: "acme" },
+    { address: "codex", labels: { role: "orchestrator" }, space: "Acme", tab: "Codex", profile: "acme" },
+  ]), { codex: 0, old: -1 }, "whatever the order");
+  assert.deepEqual(of([
+    { address: "acme", labels: { role: "orchestrator" }, space: "Acme", tab: "Orchestrator", profile: "acme" },
+    { address: "client", labels: {}, space: "Client", tab: "Orchestrator", profile: "client" },
+  ]), { acme: 0, client: 0 }, "another profile's unlabelled Orchestrator keeps its role");
+  assert.deepEqual(of([
+    { address: "rev", labels: { role: "reviewer" }, space: "Acme", tab: "x", profile: "acme" },
+    { address: "orch", labels: {}, space: "Acme", tab: "Orchestrator", profile: "acme" },
+  ]), { rev: 1, orch: 0 }, "a labelled Reviewer leaves the unlabelled Orchestrator alone");
+  assert.deepEqual(of([
+    { address: "a", labels: {}, space: "Orchestrator", tab: "1", profile: null },
+    { address: "w", labels: { role: "worker" }, space: "Orchestrator", tab: "2", profile: null },
+  ]), { a: 0, w: -1 }, "no profiles, no labelled holder: today's names; a label naming no role holds nothing");
+  assert.deepEqual(of([]), {});
+  assert.deepEqual(of(null), {});
+}
+
 console.log("roles.test: all passed");
 process.exit(0);
