@@ -1,5 +1,5 @@
 // node mods/roles.test.mjs: the role rules the sidebar mods share (mods/roles.js).
-// Only a role's exact space is marked;
+// A role's exact space, or that name after a prefix and one space ("Acme Orchestrator"), is marked;
 // a missing or broken roles file means stock Herdr; a changed or removed file shows at once.
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, watch } from "node:fs";
@@ -16,6 +16,17 @@ assert.equal(roleFor(example, "Orchestrator"), "orchestrator");
 assert.equal(roleFor(example, "Reviewer"), "reviewer");
 for (const w of ["SRE walk fix", "Tabs pill fix", "Belt prep #1557", "orchestrator", "Orchestrator 2", "Reviewer queue", "", undefined])
   assert.equal(roleFor(example, w), null, `worker ${JSON.stringify(w)} got a role`);
+// A profile's own role spaces: "<prefix> <role space>", the role space as the whole final word(s).
+assert.equal(roleFor(example, "Acme Orchestrator"), "orchestrator");
+assert.equal(roleFor(example, "Client Reviewer"), "reviewer");
+assert.equal(roleFor(example, "Acme Client Orchestrator"), "orchestrator");
+for (const w of ["Orchestrator notes", "AcmeOrchestrator", "Acme  Orchestrator", " Orchestrator", "Acme orchestrator", "Acme Orchestrator 2", "Acme Orchestrator\n", "Reviewer Orchestrator x"])
+  assert.equal(roleFor(example, w), null, `${JSON.stringify(w)} got a role`);
+// An exact name wins over a prefixed one; then the longest role space that ends the name.
+const nested = [{ role: "reviewer", space: "Reviewer" }, { role: "orchestrator", space: "Code Reviewer" }];
+assert.equal(roleFor(nested, "Code Reviewer"), "orchestrator");
+assert.equal(roleFor(nested, "Acme Code Reviewer"), "orchestrator");
+assert.equal(roleFor(nested, "Acme Reviewer"), "reviewer");
 for (const bad of [null, "", "{", "[]", '{"roles":{}}', '{"roles":[{"role":1,"space":"X"}]}'])
   assert.deepEqual(parseRoles(bad), [], `bad file ${bad}`);
 assert.deepEqual(parseRoles('{"roles":[{"role":"worker","space":null},{"role":"reviewer","space":"Reviewer"}]}').map((r) => r.role), ["reviewer"]);

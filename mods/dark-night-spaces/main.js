@@ -1,5 +1,6 @@
 // Workspace spaces: stable colored avatars, worktrees under their checkout,
-// grouped by machine when more than one is known. After a space's name, the repo
+// grouped by machine when more than one is known, and this computer's by profile when settings.json has
+// a profile_command and more than one profile shows (mods/profiles.js). After a space's name, the repo
 // its first terminal is in now, only where unusual: branch, ahead/behind. Agent state lives in the agents list, not here. Click to
 // switch, right-click for its menu, drag to reorder.
 
@@ -7,6 +8,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, readTextFile, home, appHome } from "herdr";
 import { roleFor, followRoles } from "./roles.js";
+import { readCommand, commandArgs, parseProfile, groupByProfile } from "./profiles.js";
 import { machineOf, needsAttention, statusColor, attentionGlyph, styleRow } from "./sidebar.js";
 
 // Agent roles (Orchestrator, Reviewer) come from the config's one source; each gets the remote cloud's
@@ -53,6 +55,8 @@ const FALLBACK = 60000;
 // run out of the app's open files (256 when started from the Dock on macOS) or
 // past a machine core's 16 running execs, and those spaces wait for FALLBACK.
 const AT_ONCE = 6;
+// The profile command gets this long per folder; a hung one then counts as no profile.
+const PROFILE_TIMEOUT = 5000;
 
 // Both runs, finished: a place isn't done while one of its runs still holds a slot.
 async function both(a, b) {
@@ -106,8 +110,15 @@ export default class Spaces extends View {
       for (const state of Object.values(this.reconnecting)) state.busy = false;
     } catch { this.reconnecting = {}; }
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
+    // Profiles: settings.json's profile_command (null: none), what it said for each local folder (null: no
+    // profile), folders to ask again without a git look, and the folded profile sections.
+    this.profileCommand = null;
+    this.profiles = {};
+    this.profilePending = new Set();
+    try { this.profileFolded = new Set(JSON.parse(localStorage.getItem("profiles.folded") ?? "[]")); } catch { this.profileFolded = new Set(); }
     this.refreshMachines(cx);
-    cx.timer.every(15000, cx => this.refreshMachines(cx));
+    this.readProfileCommand(cx);
+    cx.timer.every(15000, cx => { this.refreshMachines(cx); this.readProfileCommand(cx); });
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => this.checkNew(cx));
   }
@@ -134,6 +145,8 @@ export default class Spaces extends View {
       delete this.checked[k];
       this.unsure.delete(k);
     }
+    const folders = new Set([...keys].filter((k) => !JSON.parse(k)[0]).map((k) => JSON.parse(k)[1]));
+    for (const f of Object.keys(this.profiles)) if (!folders.has(f)) delete this.profiles[f];
     const repos = new Set(Object.values(this.git).filter(Boolean).map((g) => g.repo));
     for (const [repo, pending] of this.watching) if (!repos.has(JSON.stringify([null, repo]))) {
       this.watching.delete(repo);
@@ -225,18 +238,41 @@ export default class Spaces extends View {
     });
   }
 
-  // One look at a time, each place once however often it was asked for meanwhile.
-  refreshGit(keys, cx) {
+  // settings.json's profile_command, read again with the machines. A new or removed command forgets every
+  // profile and asks again for each local place (no git look).
+  readProfileCommand(cx) {
+    cx.spawn(async (cx) => {
+      const command = await readCommand({ appHome, readTextFile });
+      if (command === this.profileCommand) return;
+      this.profileCommand = command;
+      this.profiles = {};
+      const ps = panes();
+      const local = spaces().filter((s) => !machineOf(s) && place(s, ps)).map((s) => where(s, ps));
+      if (command && local.length) this.refreshGit(new Set(), cx, new Set(local));
+      cx.notify();
+    });
+  }
+
+  // One look at a time, each place once however often it was asked for meanwhile. A place's git look is
+  // followed by its profile; `profileOnly` places get the profile alone. Both share the AT_ONCE slots.
+  refreshGit(keys, cx, profileOnly = []) {
     for (const k of keys) this.pending.add(k);
+    for (const k of profileOnly) this.profilePending.add(k);
     if (this.refreshing) return;
     this.refreshing = true;
     cx.spawn(async (cx) => {
-      while (this.pending.size) {
-        const keys = [...this.pending];
+      while (this.pending.size || this.profilePending.size) {
+        const keys = [...this.pending].map((k) => [k, true]);
+        for (const k of this.profilePending) if (!this.pending.has(k)) keys.push([k, false]);
         this.pending.clear();
+        this.profilePending.clear();
         let next = 0;
         await Promise.all(Array.from({ length: Math.min(AT_ONCE, keys.length) }, async () => {
-          while (next < keys.length) await this.check(keys[next++], cx);
+          while (next < keys.length) {
+            const [k, git] = keys[next++];
+            if (git) await this.check(k, cx);
+            await this.resolveProfile(k);
+          }
         }));
       }
       this.refreshing = false;
@@ -280,6 +316,16 @@ export default class Spaces extends View {
       this.git[key] ??= null;
       this.unsure.add(key);
     }
+  }
+
+  // A local place's profile from settings.json's profile_command; remote places are never asked.
+  async resolveProfile(key) {
+    const [on, folder] = JSON.parse(key);
+    const command = this.profileCommand;
+    if (on || !folder || !command) return;
+    let profile = null;
+    try { profile = parseProfile(await exec("/bin/sh", commandArgs(command, folder), { timeout: PROFILE_TIMEOUT })); } catch {}
+    if (this.profileCommand === command) this.profiles[folder] = profile;
   }
 
   watch(repo, cx) {
@@ -358,6 +404,23 @@ export default class Spaces extends View {
   grouped(t, collapsed) {
     const rows = this.ordered();
     const draw = (r) => (collapsed ? this.compact(r, t) : this.row(r, t));
+    const ps = panes();
+    // This computer's rows in a section per profile, when more than one shows: the items to draw and where
+    // the active row lands among them (-1: not drawn).
+    const sectioned = (list) => {
+      const { headers, sections } = groupByProfile(list, (r) => (machineOf(r.w) ? null : this.profiles[place(r.w, ps)]));
+      if (!headers) return { items: list.map(draw), active: list.findIndex((r) => r.w.active) };
+      const items = [];
+      let active = -1;
+      for (const section of sections) {
+        items.push(section.name === null ? this.profileGap(collapsed, t) : this.profileHead(section, collapsed, t));
+        if (section.name !== null && this.profileFolded.has(section.name)) continue;
+        const at = section.rows.findIndex((r) => r.w.active);
+        if (at >= 0) active = items.length + at;
+        items.push(...section.rows.map(draw));
+      }
+      return { items, active };
+    };
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
     this.activeAt = -1;
@@ -371,8 +434,9 @@ export default class Spaces extends View {
     const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
     if (!remote.length) {
       if (loading(null) && !rows.length) return [loadingRow(null)];
-      this.activeAt = rows.findIndex(r => r.w.active);
-      return rows.map(draw);
+      const { items, active } = sectioned(rows);
+      this.activeAt = active;
+      return items;
     }
     const machineNames = [null, ...remote];
     return machineNames.flatMap((m) => {
@@ -429,12 +493,38 @@ export default class Spaces extends View {
             .text_size(11).text_color(t.foreground).bg(t.raised).cursor_pointer().hover(s => s.bg(t.hover))
             .on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(login); this.copiedLogin = login; cx.notify(); })
             .child(this.copiedLogin === login ? "Copied" : "Copy")))] : [];
-      const items = [cell(head), ...guidance, ...(folded ? [] : mine.length ? mine.map(draw) : [loading(m) ? loadingRow(m) : cell(empty)])];
-      const first = folded ? -1 : mine.findIndex(r => r.w.active);
+      const body = m ? { items: mine.map(draw), active: mine.findIndex(r => r.w.active) } : sectioned(mine);
+      const items = [cell(head), ...guidance, ...(folded ? [] : mine.length ? body.items : [loading(m) ? loadingRow(m) : cell(empty)])];
+      const first = folded ? -1 : body.active;
       if (first >= 0) this.activeAt = before + 1 + guidance.length + first;
       before += items.length;
       return items;
     });
+  }
+
+  // A profile's section header: its label, folded and unfolded like a machine's (kept in profiles.folded).
+  // On the rail, its first letter with the label as the tooltip.
+  profileHead(section, collapsed, t) {
+    const folded = this.profileFolded.has(section.name);
+    const toggle = (_e, cx) => {
+      folded ? this.profileFolded.delete(section.name) : this.profileFolded.add(section.name);
+      localStorage.setItem("profiles.folded", JSON.stringify([...this.profileFolded]));
+      cx.notify();
+    };
+    const head = h_flex().id(`profile-${section.name}`).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
+      .cursor_pointer().hover((s) => s.bg(t.hover)).on_click(toggle);
+    if (collapsed) return railCell(head.mt(4).w(RAIL_CELL).justify_center().rounded(6).font_bold()
+      .tooltip(folded ? `${section.label} (folded)` : section.label).child(([...section.label][0] ?? "?").toUpperCase()));
+    return head
+      .child(div().flex_1().truncate().child(section.label))
+      .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none());
+  }
+
+  // Before the spaces with no profile: a rule instead of a header.
+  profileGap(collapsed, t) {
+    const rule = div().h(1).bg(t.border ?? t.hover);
+    return h_flex().id("profile-none").h(14).flex_none().items_center().justify_center().px(collapsed ? 0 : 8)
+      .child(collapsed ? rule.w(RAIL_CELL - 12) : rule.flex_1());
   }
 
   // Only what's unusual, after the name: "herdr \u00b7 spike \u21912 \u21931". The repo or

@@ -18,9 +18,18 @@ export function parseRoles(text) {
   } catch { return []; }
 }
 
-// Only a space named exactly as a role's space has that role; everything else is a worker (null).
+// A space has a role when it is named as the role's space ("Orchestrator"), or as that name after a prefix and
+// one space ("Acme Orchestrator": a profile's own role space). Everything else is a worker (-1, null).
+// An exact name wins; then the longest role space that ends the name.
+const endsWithRole = (name, space) =>
+  space && name.length > space.length + 1 && name.endsWith(" " + space) && /\S$/.test(name.slice(0, -space.length - 1));
 export function roleIndex(roles, spaceName) {
-  return roles.findIndex(role => role.space === spaceName);
+  if (typeof spaceName !== "string") return -1;
+  const exact = roles.findIndex(role => role.space === spaceName);
+  if (exact >= 0) return exact;
+  let best = -1;
+  roles.forEach((role, i) => { if (endsWithRole(spaceName, role.space) && (best < 0 || role.space.length > roles[best].space.length)) best = i; });
+  return best;
 }
 
 export function roleFor(roles, spaceName) {
