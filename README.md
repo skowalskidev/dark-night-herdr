@@ -104,10 +104,13 @@ profile's spaces stay together whatever machine they run on; a remote row names 
 profile keep the machine headers.
 
 The layout follows Herdr's own: a space is a place (a project folder on one machine) and its agents are tabs.
-Each profile has a space named after it ("Personal", "Acme") with **Orchestrator** and **Reviewer** tabs, and
-a project's own Orchestrator is an Orchestrator tab in that project's space. A role agent carries the labels
-`role=<role> profile=<name>` (and `project=<name>`), for example
-`hc run --label role=orchestrator --label profile=acme ...`.
+Each profile has a space named after it ("Personal", "Acme") with its **Orchestrator** tab, and a
+**Reviewer** is a tab in the space of the repo it reviews. A role agent carries the labels
+`role=<role> profile=<name>`, for example `hc run --label role=orchestrator --label profile=acme ...`.
+Team shows one agent per role and profile. A labelled agent always holds its role; an unlabelled one named after
+a role holds it only while its profile has no labelled agent of that role. So after a handover (the labels moved
+to a successor, say a Codex Orchestrator when Claude's quota runs out) the old agent, still in its tab named
+Orchestrator, drops to an ordinary row.
 
 Where a space's or agent's profile comes from, first that answers:
 
@@ -179,7 +182,7 @@ part of the list has no row here, or a row's image is missing from this README.
 | Load badge | `preview.png`, `preview-tasks.png` | the machine's real load |
 | Pure black theme | `preview.png` | none |
 | JetBrains Mono | `preview.png` | none |
-| Team section | `preview.png` | Orchestrator tabs in profile spaces, Reviewer tabs in the repos they review, a project's Orchestrator, `role=` labels |
+| Team section | `preview.png` | Orchestrator tabs in profile spaces, Reviewer tabs in the repos they review, `role=` labels, Acme mid-handover (the labelled Codex Orchestrator in Team, the old one an ordinary row) |
 | Profile sections | `preview.png` | `scripts/demo-profile.sh` (Personal, Acme, Client), `scripts/demo-profile-edit.sh` (Acme renamed), `profile=` labels (a remote space), Client folded with its Reviewer waiting |
 | agent counts | `preview.png` | stand-in agents |
 | remote tags | `preview.png` | the stand-in machine `cloud-box` |
@@ -215,8 +218,8 @@ It opens one window, seeds it once and takes its three shots by changing what sh
 nothing of yours: a stand-in `gh` (`scripts/demo-gh.sh`) answers the PR lookups with open and merged PRs,
 `profile_command` runs `scripts/demo-profile.sh` and `profile_edit_command` `scripts/demo-profile-edit.sh`.
 Three profile spaces (Personal at the home folder, Acme renamed Acme Labs, Client folded with a waiting
-agent) hold the Orchestrator tabs, each Reviewer is a tab in the repo it reviews, Acme's project space has its
-own Orchestrator tab, and a remote space is found by its `profile=` label. After the first shot the leads get
+agent) hold the Orchestrator tabs, each Reviewer is a tab in the repo it reviews, Acme is mid-handover (a
+labelled Codex Orchestrator beside the old, unlabelled one) and a remote space is found by its `profile=` label. After the first shot the leads get
 their `hc run` children and the Orchestrator's stand-in starts `scripts/demo-tasks.sh` (stand-in background records with seeded session,
 transcript, output and wait-beacon files: working, stale with Stop, queued, finished, and one busy process)
 and the message field gets a skill query, then the rest of the message with `scripts/demo-images/` and

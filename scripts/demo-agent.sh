@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # A stand-in coding agent for the workspace preview: reports its status to Herdr (OSC 7501) and shows a
 # short, neutral session. Usage: scripts/demo-agent.sh <working|idle|done|blocked> [transcript] [title] [tasks home]
-# Run it as `claude` (workspace.sh links that name to bash) so Herdr shows the Claude icon; the title is
-# what an agent names its tab. With a tasks home it writes its Claude Code session file
+# Run it as `claude` (workspace.sh links that name to bash) so Herdr shows the Claude icon, or as `codex` for
+# the Codex icon; the title is what an agent names its tab. With a tasks home it writes its Claude Code session file
 # (~/.claude/sessions/<its pid>.json: this process is the `claude` the Agents sidebar finds under the pane's
 # shell) and starts scripts/demo-tasks.sh as its child, in a process group of its own as Claude Code starts
 # its shells, so the sidebar can offer Stop for that child's stale shell.
 # With transcript it draws nothing until a key arrives (workspace.sh sends one once the pane's size has
 # settled), then draws at the terminal's current width and again on every resize, like a real agent.
 state="${1:-idle}"; e=$'\e'; r="$e[0m"; d="$e[90m"
-printf '%s]7501;state=%s:app=claude-code\a' "$e" "$state"
+# The agent it reports is the name it runs as: `codex` reports Codex, anything else Claude Code.
+case "$(basename "$(ps -o comm= -p $$)")" in codex) app=codex ;; *) app=claude-code ;; esac
+printf '%s]7501;state=%s:app=%s\a' "$e" "$state" "$app"
 [ -n "${3:-}" ] && printf '%s]0;%s\a' "$e" "$3"
 if [ -n "${4:-}" ]; then
   # The session file at once, as Claude Code writes it at start (the sidebar reads it once per process); the

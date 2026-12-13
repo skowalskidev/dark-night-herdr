@@ -51,6 +51,28 @@ export function agentRoleIndex(roles, agent) {
   return bySpace >= 0 ? bySpace : roleIndex(roles, agent?.tab);
 }
 
+// Every agent's role at once, one per profile: a labelled agent always has its label's role; an unlabelled one
+// has the role its space or tab names only when its profile has no labelled agent of that role. After a
+// handover the labels move to the successor, so the old agent, still in its tab named "Orchestrator", is an
+// ordinary worker. agents: [{ address, labels, space, tab, profile }] (profile: its profile's name, or null).
+// → Map address → role index (-1: a worker).
+export function agentRoles(roles, agents) {
+  const out = new Map(), held = new Set();
+  const key = (i, a) => i + "\u0000" + (a.profile ?? "");
+  for (const a of agents ?? []) {
+    if (!labelOf(a?.labels, "role")) continue;
+    const i = agentRoleIndex(roles, a);
+    out.set(a.address, i);
+    if (i >= 0) held.add(key(i, a));
+  }
+  for (const a of agents ?? []) {
+    if (out.has(a.address)) continue;
+    const i = agentRoleIndex(roles, a);
+    out.set(a.address, i >= 0 && held.has(key(i, a)) ? -1 : i);
+  }
+  return out;
+}
+
 // Reads the roles now. Mods call it from init inside cx.spawn (Herdr: host calls belong in init).
 export async function readRoles(api) {
   try { return parseRoles(await api.readTextFile(await rolesFile(api))); } catch { return []; }

@@ -150,9 +150,9 @@ test("a space's profile from any of its terminals' labels, on any machine", () =
   assert.equal(got.has("s4"), false);
   assert.equal(spaceLabelProfiles({}).size, 0);
   assert.equal(spaceLabelProfiles({ spaces: null, panes: [null], terminals: [null, {}] }).size, 0);
-  assert.equal(labelValue({ project: "atlas" }, "project"), "atlas");
-  assert.equal(labelValue(["project=atlas"], "project"), "atlas");
-  assert.equal(labelValue({ project: " " }, "project"), null);
+  assert.equal(labelValue({ role: "reviewer" }, "role"), "reviewer");
+  assert.equal(labelValue(["role=reviewer"], "role"), "reviewer");
+  assert.equal(labelValue({ role: " " }, "role"), null);
 });
 
 test("Team's sections follow the Spaces list's profile order, unlabelled last", () => {

@@ -60,7 +60,7 @@ DO update this file in the same change whenever Simon asks for a change to how H
 
 ## Agents sidebar guards
 
-- Role agents are tabs in their profile's space, found by a `role=` label (an exact space or tab name only as the fallback); a space is a place, never a role. Quiet tabs go away only through Herdr's `tab.settle`, never closed or ended (`mods/settle.js`).
+- Role agents are tabs in their profile's space, found by a `role=` label (an exact space or tab name only as the fallback, and only while that profile has no labelled agent of the role: after a handover the old agent is an ordinary row); one Orchestrator per profile, no per-project ones; a space is a place, never a role. Quiet tabs go away only through Herdr's `tab.settle`, never closed or ended (`mods/settle.js`).
 - Profiles never depend on a space's name: a `profile=` label, else `profile_command` on this computer, else none. A missing or broken label, command or setting must leave today's sidebar (`mods/profiles.js` and its tests). Rename passes the name and label to `profile_edit_command` as `$1 $2` only. No profile colours, by Simon's call.
 
 - Stop signals only a stale shell task's own process group, led by a direct child of the agent's `claude`, and re-checks it right before the signal (`stopGroup`, `groupStillOwned` in `mods/background.js`). Keep both and their tests.

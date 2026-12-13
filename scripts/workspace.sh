@@ -17,8 +17,10 @@
 # profile commands (scripts/demo-profile.sh, scripts/demo-profile-edit.sh, which renames Acme to Acme Labs).
 # The layout is Herdr's: a space is a place and its agents are tabs. The owner's Orchestrator is a tab in his
 # profile space (at the home folder), each Reviewer a tab in the space of the repo it reviews, a client's
-# Orchestrator a tab in that client's profile space, and Acme's project space has its own Orchestrator tab.
-# Role agents carry role= and profile= (and project=) labels; Client starts folded with its Reviewer waiting.
+# Orchestrator a tab in that client's profile space: one Orchestrator per profile. Acme is mid-handover: its
+# Orchestrator is a Codex agent carrying the labels, and the old Claude one still runs, unlabelled, in a tab named
+# Orchestrator, so Team shows one Acme Orchestrator (Codex) and the old one as an ordinary row. Role agents carry
+# role= and profile= labels; Client starts folded with its Reviewer waiting.
 # The stand-in home (repos, worktrees, skills, the compiled helpers) is kept in /tmp/dns/<key>,
 # the key a hash of the seed scripts, and reused while they are unchanged; what a run writes there is removed
 # at its end.
@@ -78,6 +80,7 @@ if [ ! -f "$seed/ready" ]; then
   rm -rf "$seeds" && mkdir -p "$fake/bin"
   swiftc -O -o "$tool" "$root/scripts/window.swift" 2>"$seed/swiftc.log" || { echo "workspace: scripts/window.swift did not compile:" >&2; cat "$seed/swiftc.log" >&2; exit 1; }
   ln -s /bin/bash "$fake/bin/claude"        # stand-ins run as `claude`: Herdr's Claude icon
+  ln -s /bin/bash "$fake/bin/codex"         # and Acme's successor Orchestrator as `codex`
   ln -s /bin/bash "$fake/bin/tile-render"   # the busy process's name
   ln -s "$root/scripts/demo-gh.sh" "$fake/bin/gh"   # PR links from canned answers, never GitHub
   skill() { mkdir -p "$fake/.claude/skills/$1" && printf -- '---\nname: %s\ndescription: %s\n---\n' "$1" "$2" > "$fake/.claude/skills/$1/SKILL.md"; }
@@ -155,32 +158,32 @@ s = next(s for s in json.load(sys.stdin)["spaces"] if s["name"] == want)
 t = next(t for t in s["tabs"] if t.get("name") == tab) if tab else s["tabs"][0]
 print(t["terminals"][0]["terminal"])' "$@"
 }
-# stand_in <space> <tab|""> <folder> <status> <transcript|""> <title> [tasks home] [machine]: a stand-in
-# agent, in a new space or as a tab of an existing one.
+# stand_in <space> <tab|""> <folder> <status> <transcript|""> <title> [tasks home] [machine] [program]: a
+# stand-in agent (run as `claude`, or the program named), in a new space or as a tab of an existing one.
 stand_in() {
-  local argv="[\"$claude\",\"$agent\",\"$4\",\"$5\",\"$6\"${7:+,\"$7\"}]" id
+  local argv="[\"${9:-$claude}\",\"$agent\",\"$4\",\"$5\",\"$6\"${7:+,\"$7\"}]" id
   if id="$(space_id "$1" 2>/dev/null)"; then
     herdr-app do tab.new "{\"space\":\"$id\"${2:+,\"name\":\"$2\"},\"folder\":\"$3\",\"argv\":$argv,\"focus\":false}" >/dev/null
   else
     herdr-app do space.new "{\"name\":\"$1\"${2:+,\"tab\":\"$2\"},\"folder\":\"$3\",\"argv\":$argv,\"focus\":false${8:+,\"machine\":\"$8\"}}" >/dev/null
   fi
 }
-role() { hc label "$(term_of "$1" "$2")" role="$3" profile="$4" ${5:+project="$5"} >/dev/null; }   # role <space> <tab> <role> <profile> [project]
+role() { hc label "$(term_of "$1" "$2")" role="$3" profile="$4" >/dev/null; }   # role <space> <tab> <role> <profile>
 child() { hc run --bg --parent "$1" --name "$2" --cwd "$repo" "$claude" "$agent" "$3" >/dev/null; }   # child <lead terminal> <name> <status>
 stand_in Personal Orchestrator "$fake" working transcript "Observing plan" "$fake"
 stand_in "Night owl" Reviewer "$repo" idle "" "Review queue"
 stand_in "Star chart" "" "$trees/star-chart" working "" "Chart export"
 stand_in "Sky glossary" "" "$trees/sky-glossary" working "" "Glossary terms"
-stand_in "Acme Labs" Orchestrator "$acme_hq" working "" "Atlas release"
-stand_in "Star atlas" Orchestrator "$acme" idle "" "Chart tiles"
+stand_in "Acme Labs" Codex "$acme_hq" working "" "Atlas release" "" "" "$fake/bin/codex"   # the successor
+stand_in "Acme Labs" Orchestrator "$acme_hq" working "" "Chart tiles"   # the old one, unlabelled
+herdr-app do space.new "{\"name\":\"Star atlas\",\"folder\":\"$acme\",\"focus\":false}" >/dev/null   # a place: a shell
 herdr-app do space.new "{\"name\":\"Weather feed\",\"folder\":\"$fake/dev/weather-station\",\"machine\":\"cloud-box\",\"focus\":false}" >/dev/null   # a shell on the stand-in machine
 stand_in Client Orchestrator "$client_hq" working "" "Almanac update"
 stand_in "Sky almanac" Reviewer "$client" blocked "" "Almanac review"
 want_agents=8 want_terminals=8 want_prs=2   # 8 agents in tabs; the 2 PR lookups are the worktree agents' rows
 role Personal Orchestrator orchestrator personal
 role "Night owl" Reviewer reviewer personal
-role "Acme Labs" Orchestrator orchestrator acme
-role "Star atlas" Orchestrator orchestrator acme star-atlas
+role "Acme Labs" Codex orchestrator acme
 role Client Orchestrator orchestrator client
 role "Sky almanac" Reviewer reviewer client
 hc label "$(term_of "Weather feed")" profile=acme >/dev/null   # the remote space: found by its label alone
