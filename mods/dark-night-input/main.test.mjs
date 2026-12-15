@@ -12,9 +12,9 @@ const code = fs.readFileSync(new URL("main.js", import.meta.url), "utf8")
   .replace("export default class ", "class ");
 const wait = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture(command = null) {
+function fixture(command = null, extra = {}) {
   let expected = "t1", text = "", range = { start: 0, end: 0 };
-  const tasks = [], sends = [], callbacks = {}, commands = [], bindings = [];
+  const tasks = [], sends = [], callbacks = {}, commands = [], bindings = [], grow = [];
   const context = vm.createContext({ View: class {}, inputOutline, sendButtonStyle, settings: () => ({ font_size: 13, zoom: 1, terminal_line_height: 1.2 }), VirtualListScrollHandle: { new: () => ({ scroll_to_item() {} }) }, sourceAgent, createDelivery, recoveryDraft, createSkillIndex,
     checking: () => command === null,
     nextCommand: () => { if (command) { const value = command; command = ""; return Promise.resolve(value); } return new Promise(() => {}); },
@@ -23,7 +23,7 @@ function fixture(command = null) {
     focused: () => ({ space: expected, tab: expected, terminal: expected }),
     TextareaState: { new: () => ({ value: () => text, selected_range: () => range,
       set_value(v) { text = v; callbacks.change?.(); }, set_selected_range(v) { range = v; },
-      set_auto_grow() {}, set_soft_wrap() {}, focus() {}, on(key, fn) { callbacks[key] = fn; } }) } });
+      set_auto_grow(...rows) { grow.push(rows); }, set_soft_wrap() {}, focus() {}, on(key, fn) { callbacks[key] = fn; } }) }, ...extra });
   vm.runInContext(code + "\nglobalThis.Inline = InlineInput;", context);
   const cx = { notify() {}, focus_handle() {}, bind_keys(list) { bindings.push(...list); }, timer: { after() {}, every() {} },
     sleep: () => new Promise(() => {}), spawn(fn) { const promise = Promise.resolve().then(() => fn(cx)); tasks.push(promise); } };
@@ -37,7 +37,7 @@ function fixture(command = null) {
     throw Error(action);
   };
   app.poll();
-  return { app, context, sends, commands, bindings, changeTarget(value) { expected = value; app.poll(); },
+  return { app, context, sends, commands, bindings, grow, changeTarget(value) { expected = value; app.poll(); },
     type(v) { app.field.set_selected_range({ start: v.length, end: v.length }); app.field.set_value(v); }, value: () => text };
 }
 
@@ -641,4 +641,67 @@ test("a 'preparing' Send now notice clears once that delivery is confirmed", asy
   assert.match(f.app.session("t1").message,/preparing/);
   f.sends[0].res({sent:true}); await wait();
   assert.equal(f.app.session("t1").message,"");
+});
+
+// A footer the person dragged taller: the field fills it and keeps that size.
+function footer() {
+  const f = fixture(null, { props: () => ({ root: "/fixture", layoutNodeId: "message" }),
+    window: { bounds: () => ({ x: 0, y: 0, width: 1200, height: 1000 }) } });
+  Object.assign(f.app, { rowHeight: 20.5, cellWidth: 8, fieldWidth: 412 });
+  const sizes = () => f.commands.filter(([name]) => name === "layout.resize").map(([, args]) => args.px);
+  // Herdr re-lays the field out after each change: its height is the rows it shows.
+  const settle = () => {
+    const [min, max] = f.grow.at(-1);
+    f.app.intrinsicHeight = Math.min(max, Math.max(min, f.app.minRows || 1)) * 20.5;
+    f.app.fitFooter();
+  };
+  return { ...f, sizes, settle };
+}
+const tenLines = Array.from({ length: 10 }, (_, i) => "line " + (i + 1)).join("\n");
+
+test("default footer: the field auto-grows 1 to 4 rows and the footer stops at 190px", () => {
+  const f = footer();
+  assert.deepEqual([...f.grow.at(-1)], [1, 4]);
+  f.settle();
+  assert.equal(f.sizes().at(-1), 40);
+  f.type(tenLines); f.settle();
+  assert.equal(f.app.minRows, 4);
+  assert.deepEqual([...f.grow.at(-1)], [1, 4]);
+  assert.equal(f.sizes().at(-1), 94, "four 20.5px rows plus padding");
+  f.type("x\n".repeat(40)); f.app.intrinsicHeight = 400; f.app.fitFooter();
+  assert.equal(f.sizes().at(-1), 190, "the auto size never passes 190px");
+});
+
+test("a footer dragged taller fills with rows: a 10-line draft shows all 10", () => {
+  const f = footer();
+  f.settle();
+  f.app.footerResized(400);
+  const [min, max] = f.grow.at(-1);
+  assert.ok(max > 4, "more than four rows once the footer is taller");
+  assert.equal(min, 18, "the field fills the 400px footer: (400 - 12) / 20.5 rows");
+  f.type(tenLines); f.settle();
+  assert.equal(f.app.minRows, 10);
+  assert.ok(f.grow.at(-1)[1] >= 10);
+  assert.ok(f.sizes().every(px => px === 40 || px >= 400), "never shrunk below the dragged 400px: " + f.sizes());
+});
+
+test("fitFooter keeps a dragged height, grows past it for a long draft, and a drag back to small returns to auto", () => {
+  const f = footer();
+  f.settle();
+  f.app.footerResized(120);
+  f.type("short"); f.settle();
+  assert.ok(f.sizes().every(px => px === 40 || px >= 120), "never below 120px: " + f.sizes());
+  f.type(tenLines); f.settle();
+  assert.equal(f.sizes().at(-1), Math.ceil(10 * 20.5 + 12), "a long draft grows the footer past the dragged height");
+  f.type("short"); f.settle();
+  assert.equal(f.sizes().at(-1), 120, "back to the dragged height, not the auto size");
+  f.changeTarget("t2"); f.settle();
+  assert.equal(f.sizes().at(-1), 40, "another terminal keeps the auto size");
+  f.changeTarget("t1"); f.settle();
+  assert.equal(f.sizes().at(-1), 120, "the dragged height belongs to its terminal");
+  f.app.footerResized(40);
+  f.settle();
+  assert.deepEqual([...f.grow.at(-1)], [1, 4], "a drag back to small returns to auto");
+  f.type(tenLines); f.settle();
+  assert.equal(f.sizes().at(-1), 94);
 });
