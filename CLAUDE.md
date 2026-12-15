@@ -65,3 +65,7 @@ DO update this file in the same change whenever Simon asks for a change to how H
 
 - Stop signals only a stale shell task's own process group, led by a direct child of the agent's `claude`, and re-checks it right before the signal (`stopGroup`, `groupStillOwned` in `mods/background.js`). Keep both and their tests.
 - PR links ask `gh` at most once per branch per 5 min, a few per scan, one call at a time (`prLookupsDue`). Never poll per render.
+
+## Message field guards
+
+- The footer fits its draft (1 to 4 rows, 40 to 190px) until the person drags it taller. A dragged height is kept per terminal (`footerHeight`): the field fills it, a longer draft grows it up to 60% of the window (layout `max` 900), and a drag back to the auto size returns to auto (`footerResized`, `fitFooter` in `mods/dark-night-input/main.js` and their tests).

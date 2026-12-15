@@ -130,7 +130,7 @@
                     "px": 44
                   },
                   "min": 40,
-                  "max": 190,
+                  "max": 900,
                   "content": {
                     "mod": "dark-night-input",
                     "props": {

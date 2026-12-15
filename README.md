@@ -83,6 +83,8 @@ Press **Cmd+Shift+J** to focus the field. Type `please /verify` and choose an in
 any order, across dashes and colons: `/full ship`, `/ship full` and `/sk:ship full` all find `sk:ship-full-detailed-workflow`.
 **Enter** accepts an open suggestion. A separate Enter submits the draft to its pinned terminal.
 **Shift+Enter** adds a line. **Ctrl+P** and **Ctrl+N** browse the recipient’s history.
+The field grows to 4 lines on its own. Drag its top edge to make it taller: the text then fills the box, and
+that height stays for that terminal until you drag it back down.
 
 The **Send** button at the right edge submits the draft as typed. While a delivery is still waiting on the
 agent, it reads **Send now**: that cancels the waiting delivery and sends it again, only when the agent

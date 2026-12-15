@@ -102,6 +102,17 @@ export function wrappedRows(text, columns, limit = 4) {
   return Math.max(1, Math.min(limit, rows));
 }
 
+// Footer sizes in layout px. Left alone the footer fits its draft between 40px
+// and 190px with a 1-4 row field. A footer the person drags taller than that fit
+// keeps their height per terminal: the field fills it, and a longer draft grows
+// it up to most of the window (the layout's own max is 900px).
+const footerMin = 40, footerAuto = 190, footerMax = 900, autoRows = 4;
+
+export function footerLimit(windowHeight, zoom) {
+  if (!(windowHeight > 0)) return footerAuto;
+  return Math.max(footerAuto, Math.min(footerMax, Math.floor(windowHeight * 0.6 / zoom)));
+}
+
 export function imageSize(item, maxWidth, maxHeight) {
   if (!(item?.width > 0 && item?.height > 0)) return { width: maxWidth, height: maxHeight };
   const scale = Math.min(maxWidth / item.width, maxHeight / item.height);
@@ -112,7 +123,7 @@ export default class InlineInput extends View {
   init(_props, cx) {
     this.cx = cx;
     this.field = TextareaState.new({ rows: 1, placeholder: "Message" });
-    this.field.set_auto_grow(1, 4);
+    this.setRows(1, autoRows);
     this.field.set_soft_wrap(true);
     this.handle = cx.focus_handle();
     this.sessions = new Map();
@@ -222,14 +233,15 @@ export default class InlineInput extends View {
     this.fitFooter();
   }
 
-  // The draft's wrapped rows (hard and soft, at most 4) set the field's minimum
+  // The draft's wrapped rows (hard and soft, up to the field's max rows) set its minimum
   // height, so the footer grows with a long single line too: the textarea's
   // auto-grow counts hard line breaks only.
   fitRows() {
     const look = settings(), size = (look.font_size || 13) * (look.zoom || 1);
     const cell = this.cellWidth || size * 0.6;
     const columns = Math.floor(((this.fieldWidth || 0) - 12) / cell);
-    const rows = wrappedRows(this.field.value(), columns);
+    const rows = wrappedRows(this.field.value(), columns, this.maxRows || autoRows);
+    this.wrapped = wrappedRows(this.field.value(), columns, autoRows);
     if (rows === this.minRows) return;
     this.minRows = rows;
     this.cx.notify();
@@ -555,17 +567,54 @@ export default class InlineInput extends View {
     });
   }
 
-  fitFooter() {
-    const node = props()?.layoutNodeId;
-    if (!node || !this.intrinsicHeight) return;
+  setRows(min, max) {
+    if (this.minFill === min && this.maxRows === max) return;
+    this.minFill = min;
+    this.maxRows = max;
+    this.field?.set_auto_grow(min, max);
+    if (this.cx && this.fieldWidth) this.fitRows();
+  }
+
+  // Row height and the footer's non-text height (padding, attachments, notices),
+  // both in device px.
+  footerMetrics() {
     const look = settings(), zoom = look.zoom || 1;
-    const size = look.font_size * zoom;
-    const height = this.rowHeight ?? size * look.terminal_line_height;
-    if (!(height > 0)) return;
+    const row = this.rowHeight ?? look.font_size * zoom * look.terminal_line_height;
     const state = this.sessions.get(this.target);
     const extra = Number(Boolean(state?.message)) + Number(Boolean(state?.delivery?.pending));
-    const attachmentHeight = state?.draft.attachments.length ? 70 * zoom : 0;
-    const pixels = Math.max(40, Math.min(190, Math.ceil((this.intrinsicHeight + attachmentHeight + height * extra + 12) / zoom)));
+    const chrome = (state?.draft?.attachments.length ? 70 * zoom : 0) + row * extra + 12;
+    let limit = footerAuto;
+    try { limit = footerLimit(window.bounds().height, zoom); } catch { /* no window yet: the auto cap */ }
+    return { zoom, row, chrome, limit, chosen: state?.footerHeight };
+  }
+
+  // The person dragged the footer's edge (or our own resize landed). Taller than
+  // the draft's auto fit keeps that height for this terminal; at or below it the
+  // footer goes back to fitting itself.
+  footerResized(px) {
+    px = Math.round(px);
+    if (!this.target || !(px > 0) || this.height === undefined) return;
+    if (Math.abs(px - this.height) <= 2) return;
+    const { zoom, row, chrome } = this.footerMetrics();
+    if (!(row > 0)) return;
+    const rows = Math.max(1, this.wrapped ?? 1);
+    const fit = Math.max(footerMin, Math.min(footerAuto, Math.ceil((Math.min(rows, autoRows) * row + chrome) / zoom)));
+    this.session(this.target).footerHeight = px > fit + 2 ? px : null;
+    this.height = px;
+    this.fitFooter();
+  }
+
+  fitFooter() {
+    const node = props()?.layoutNodeId;
+    if (!node) return;
+    const { zoom, row, chrome, limit, chosen } = this.footerMetrics();
+    if (!(row > 0)) return;
+    if (chosen) this.setRows(Math.max(1, Math.floor((chosen * zoom - chrome) / row)),
+      Math.max(autoRows, Math.floor((limit * zoom - chrome) / row)));
+    else this.setRows(1, autoRows);
+    if (!this.intrinsicHeight) return;
+    const need = Math.ceil((this.intrinsicHeight + chrome) / zoom);
+    const pixels = chosen ? Math.max(chosen, Math.min(limit, need)) : Math.max(footerMin, Math.min(footerAuto, need));
     if (this.height !== pixels) {
       this.height = pixels;
       run("layout.resize", { id: node, px: pixels });
@@ -611,7 +660,8 @@ export default class InlineInput extends View {
     const popup = Popup.new("inline-skills", intrinsic).anchor("bottom_left")
       .when(this.items.length > 0, el => el.content(list));
     const outline = inputOutline(colors);
-    let root = v_flex().id("inline-message").w_full().h_full().min_h(0).bg(frame.background).text_color(frame.foreground)
+    let root = v_flex().id("inline-message").w_full().h_full().min_h(0)
+      .on_size_change(size => this.footerResized(size.height / (settings().zoom || 1))).bg(frame.background).text_color(frame.foreground)
       .border_1().border_color(outline.color).rounded(frame.radius).p(outline.padding).track_focus(this.handle)
       .on_click(() => this.focusEnd())
       .key_context(fieldContext)

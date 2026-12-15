@@ -24,7 +24,7 @@ class InputInstallationTests(unittest.TestCase):
         self.assertEqual(pane["content"]["pane"]["header"]["content"]["mod"], "pane")
         self.assertEqual(footer["content"]["mod"], install.MOD)
         self.assertEqual(footer["content"]["props"]["layoutNodeId"], footer["id"])
-        self.assertEqual(footer["max"], 190)
+        self.assertEqual(footer["max"], 900, "a drag can make the message field taller than its 190px auto size")
         self.assertNotIn("root",footer["content"]["props"])
         for key, value in footer["content"]["props"]["paneFrame"].items():
             self.assertEqual(pane["content"]["pane"][key], value)
