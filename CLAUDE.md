@@ -69,3 +69,5 @@ DO update this file in the same change whenever Simon asks for a change to how H
 ## Message field guards
 
 - The footer fits its draft (1 to 4 rows, 40 to 190px) until the person drags it taller. A dragged height is kept per terminal (`footerHeight`): the field fills it, a longer draft grows it up to 60% of the window (layout `max` 900), and a drag back to the auto size returns to auto (`footerResized`, `fitFooter` in `mods/dark-night-input/main.js` and their tests).
+- A send never changes the footer's height: pending status sits on the Send now button, not in a row. A size the footer asked for (`requested`) is an echo, never a drag, however late Herdr reports it (`footerResized` and its tests).
+- After a paste, the Enter retry for Claude compares the input box with the typed text plus each attachment path, as text or as an image chip (`held_draft` in `scripts/input/backend.py`).

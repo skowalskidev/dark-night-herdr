@@ -489,7 +489,8 @@ test("the single themed right-edge button switches from Send to Send now", async
   const nodes=renderTree(f.app,colors);
   buttons=nodes.filter(n=>n.extra==="inline-send");
   assert.equal(buttons.length,1); assert.deepEqual(buttons[0].kids,["Send now"]);
-  assert.ok(nodes.some(n=>n.kids.includes("1 pending · waiting on terminal")));
+  assert.match(buttons[0].calls.tooltip[0],/^1 pending · waiting on terminal/,"the count lives on the button");
+  assert.ok(!nodes.some(n=>n.kids.includes("1 pending · waiting on terminal")),"no extra row under the field");
 });
 
 test("an early Send now click reports preparation instead of silently doing nothing", async () => {
@@ -644,18 +645,30 @@ test("a 'preparing' Send now notice clears once that delivery is confirmed", asy
 });
 
 // A footer the person dragged taller: the field fills it and keeps that size.
+// Herdr reports each resize back through the footer's size change: at once when idle,
+// late on a loaded Mac (hold() queues the reports, land() delivers them).
 function footer() {
+  const resized = [], late = [];
+  let app, holding = false;
   const f = fixture(null, { props: () => ({ root: "/fixture", layoutNodeId: "message" }),
-    window: { bounds: () => ({ x: 0, y: 0, width: 1200, height: 1000 }) } });
-  Object.assign(f.app, { rowHeight: 20.5, cellWidth: 8, fieldWidth: 412 });
-  const sizes = () => f.commands.filter(([name]) => name === "layout.resize").map(([, args]) => args.px);
+    window: { bounds: () => ({ x: 0, y: 0, width: 1200, height: 1000 }) },
+    run: (name, args) => {
+      if (name !== "layout.resize") return;
+      resized.push(args.px);
+      if (holding) late.push(args.px); else app?.footerResized(args.px);
+    } });
+  app = f.app;
+  Object.assign(f.app, { rowHeight: 20.5, cellWidth: 8, fieldWidth: 412, measureAfter: Infinity });
+  const request = f.app.request;
+  f.app.request = (action, ...rest) => action === "appearance" ? Promise.resolve({ row_height: 20.5, cell_width: 8 }) : request(action, ...rest);
+  const sizes = () => [...resized];
   // Herdr re-lays the field out after each change: its height is the rows it shows.
   const settle = () => {
     const [min, max] = f.grow.at(-1);
     f.app.intrinsicHeight = Math.min(max, Math.max(min, f.app.minRows || 1)) * 20.5;
     f.app.fitFooter();
   };
-  return { ...f, sizes, settle };
+  return { ...f, sizes, settle, hold() { holding = true; }, land(count = Infinity) { holding = false; while (late.length && count-- > 0) app.footerResized(late.shift()); } };
 }
 const tenLines = Array.from({ length: 10 }, (_, i) => "line " + (i + 1)).join("\n");
 
@@ -704,4 +717,33 @@ test("fitFooter keeps a dragged height, grows past it for a long draft, and a dr
   assert.deepEqual([...f.grow.at(-1)], [1, 4], "a drag back to small returns to auto");
   f.type(tenLines); f.settle();
   assert.equal(f.sizes().at(-1), 94);
+});
+
+// 16 Dec, load 460 on 8 cores: Herdr reported each resize late. A stale size from our own
+// earlier resize read as a drag, saved as the terminal's height, and the footer bounced.
+test("late echoes of the footer's own resizes are never taken for a drag", () => {
+  const f = footer();
+  f.settle();
+  f.hold();
+  f.type(tenLines); f.settle();
+  f.type(""); f.settle();
+  assert.deepEqual(f.sizes(), [40, 94, 40]);
+  // Herdr lays out 94 after we already asked for 40.
+  f.land(1);
+  assert.ok(f.app.session("t1").footerHeight == null, "the stale 94 is not a drag");
+  assert.deepEqual([...f.grow.at(-1)], [1, 4], "the field does not fill a stale height");
+  f.land(); f.settle();
+  assert.deepEqual(f.sizes(), [40, 94, 40], "no extra resize: " + f.sizes());
+  f.app.footerResized(300); f.settle();
+  assert.equal(f.app.session("t1").footerHeight, 300, "a real drag still sticks");
+});
+
+test("sending holds the footer still: the pending state adds no row", async () => {
+  const f = footer();
+  f.type("hello"); f.settle();
+  const before = f.sizes().length;
+  f.app.sendButton(); await wait(); f.app.poll(); f.settle();
+  assert.equal(f.app.session("t1").delivery.pending, 1);
+  f.sends[0].res({ sent: true }); await wait(); f.app.poll(); f.settle();
+  assert.deepEqual(f.sizes().slice(before), [], "no resize from send to confirmation: " + f.sizes());
 });

@@ -99,6 +99,9 @@ The gate counts human key input rather than reading the visible prompt. Typing t
 can leave an empty prompt with a nonzero draft count. Ctrl+U is an explicit EndDraft key in
 [hc's input implementation](https://github.com/herdrdev/herdr-core/blob/master/crates/herdr-core/src/input.rs).
 The composer cannot inspect that private counter, so pending status uses “waiting on terminal”.
+That status lives in the Send now button's tooltip and label, never in a row of its own: a send must not
+change the footer's height, because each resize redraws the agent's terminal above it. Resizes the field
+asks for come back late on a loaded Mac; a size it asked for is never read as a drag.
 The cursor block and update banner are not evidence of a real draft. After cancellation, Send now
 stashes an idle or working Claude Code draft with its documented
 [Ctrl+S stash](https://code.claude.com/docs/en/interactive-mode#keyboard-shortcuts) (Ctrl+S on an empty
