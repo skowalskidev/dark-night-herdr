@@ -399,8 +399,8 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
         held=self.backend().held_draft
         screen=lambda box: dict(complete=True,how="screen",text="out\n────\n"+box+"\n────\n")
         draft="I don't see a way to add the Google Chrome for testing to this."
-        path="/Users/simon/.local/state/dark-night-herdr/input/t1/tmp4yyx8cuw/tmp316_bmdi/Screenshot 2026-12-16 at 19.20.16.png"
-        box="❯ I don't see a way to add the Google Chrome for testing to this.\n  /Users/simon/.local/state/dark-night-herdr/input/t1/tmp4yyx8cuw/tmp316_bmdi/Screenshot 2026-12-16 at\n  19.20.16.png"
+        path="/Users/me/.local/state/dark-night-herdr/input/t1/tmp4yyx8cuw/tmp316_bmdi/Screenshot 2026-12-16 at 19.20.16.png"
+        box="❯ I don't see a way to add the Google Chrome for testing to this.\n  /Users/me/.local/state/dark-night-herdr/input/t1/tmp4yyx8cuw/tmp316_bmdi/Screenshot 2026-12-16 at\n  19.20.16.png"
         self.assertTrue(held(screen(box),draft,[path]))
         self.assertTrue(held(screen("❯ [Image #2]"+draft),draft,[path]),"a path Claude turned into an image chip")
         self.assertTrue(held(screen("❯ "+path),"",[path]),"attachment alone")
