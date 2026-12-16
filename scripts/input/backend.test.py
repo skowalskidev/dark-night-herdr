@@ -393,6 +393,20 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
             with self.subTest(box=box): self.assertFalse(held(screen(box),draft))
         self.assertFalse(held(dict(complete=True,how="screen",text="no input box"),draft))
 
+    def test_held_draft_counts_attachment_paths_claude_kept_as_text(self):
+        # 16 Dec: the box held the message plus its screenshot path as plain text, so the draft-only
+        # comparison said "taken" and the swallowed Enter was never pressed again.
+        held=self.backend().held_draft
+        screen=lambda box: dict(complete=True,how="screen",text="out\n────\n"+box+"\n────\n")
+        draft="I don't see a way to add the Google Chrome for testing to this."
+        path="/Users/me/.local/state/dark-night-herdr/input/t1/tmp4yyx8cuw/tmp316_bmdi/Screenshot 2026-12-16 at 19.20.16.png"
+        box="❯ I don't see a way to add the Google Chrome for testing to this.\n  /Users/me/.local/state/dark-night-herdr/input/t1/tmp4yyx8cuw/tmp316_bmdi/Screenshot 2026-12-16 at\n  19.20.16.png"
+        self.assertTrue(held(screen(box),draft,[path]))
+        self.assertTrue(held(screen("❯ [Image #2]"+draft),draft,[path]),"a path Claude turned into an image chip")
+        self.assertTrue(held(screen("❯ "+path),"",[path]),"attachment alone")
+        self.assertFalse(held(screen("❯ "+draft+" /other/file.png"),draft,[path]))
+        self.assertFalse(held(screen("❯ "+draft),draft+" more",[path]))
+
     def test_claude_send_repeats_enter_only_while_its_own_text_is_held(self):
         self.env.update(HC_APP="claude-code",HC_FOREGROUND="claude")
         # Image attach, hooks or compaction swallowed the first Enter, then the second.
@@ -409,6 +423,14 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
         start=len(self.calls())
         self.call("send",data=dict(target="t1",session="t1",text="see this"))
         self.assertFalse(any(c[0] in {"keys","read"} for c in self.calls()[start:]))
+
+    def test_claude_send_with_a_path_kept_as_text_presses_enter_again(self):
+        self.env.update(HC_APP="claude-code",HC_FOREGROUND="claude")
+        item, = self.call("attach", data=dict(session="t1", attachments=[str(self.src)]))["attachments"]
+        self.env.update(HC_READ_TEXT="────\n❯ see this\n  "+item["path"]+"\n────",HC_TAKEN_AFTER="1")
+        start=len(self.calls())
+        self.assertEqual(self.call("send",data=dict(target="t1",session="t1",text="see this",attachments=[item])),{"sent":True})
+        self.assertEqual([c[-1] for c in self.calls()[start:] if c[0]=="keys"],["enter"])
 
     def test_held_enter_is_bounded_and_reports_text_still_held(self):
         from unittest.mock import patch

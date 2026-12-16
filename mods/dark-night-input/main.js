@@ -107,6 +107,8 @@ export function wrappedRows(text, columns, limit = 4) {
 // keeps their height per terminal: the field fills it, and a longer draft grows
 // it up to most of the window (the layout's own max is 900px).
 const footerMin = 40, footerAuto = 190, footerMax = 900, autoRows = 4;
+// How long a resize we asked for can take to come back from Herdr on a busy Mac.
+const echoWindow = 15000;
 
 export function footerLimit(windowHeight, zoom) {
   if (!(windowHeight > 0)) return footerAuto;
@@ -581,7 +583,8 @@ export default class InlineInput extends View {
     const look = settings(), zoom = look.zoom || 1;
     const row = this.rowHeight ?? look.font_size * zoom * look.terminal_line_height;
     const state = this.sessions.get(this.target);
-    const extra = Number(Boolean(state?.message)) + Number(Boolean(state?.delivery?.pending));
+    // A pending delivery adds no row: every send would move the terminal above twice.
+    const extra = Number(Boolean(state?.message));
     const chrome = (state?.draft?.attachments.length ? 70 * zoom : 0) + row * extra + 12;
     let limit = footerAuto;
     try { limit = footerLimit(window.bounds().height, zoom); } catch { /* no window yet: the auto cap */ }
@@ -594,6 +597,11 @@ export default class InlineInput extends View {
   footerResized(px) {
     px = Math.round(px);
     if (!this.target || !(px > 0) || this.height === undefined) return;
+    // Herdr reports our own resizes late under load. A size we asked for, the
+    // current one or an older one, is that echo landing, never a drag.
+    const requested = this.requested ?? [];
+    const echo = requested.findIndex(entry => Math.abs(entry.px - px) <= 2 && Date.now() - entry.at < echoWindow);
+    if (echo >= 0) { requested.splice(0, echo + 1); return; }
     if (Math.abs(px - this.height) <= 2) return;
     const { zoom, row, chrome } = this.footerMetrics();
     if (!(row > 0)) return;
@@ -617,6 +625,7 @@ export default class InlineInput extends View {
     const pixels = chosen ? Math.max(chosen, Math.min(limit, need)) : Math.max(footerMin, Math.min(footerAuto, need));
     if (this.height !== pixels) {
       this.height = pixels;
+      this.requested = [...(this.requested ?? []), { px: pixels, at: Date.now() }].slice(-8);
       run("layout.resize", { id: node, px: pixels });
       this.cx.notify();
     }
@@ -673,6 +682,7 @@ export default class InlineInput extends View {
     for (const [key, fn] of Object.entries(this.keyActions())) body = bind(body, key, fn);
     const pending = state?.delivery?.pending;
     const label = pending ? "Send now" : "Send";
+    const waiting = pending + " pending · waiting on terminal";
     const enabled = Boolean(this.target && (pending || (!state?.imports && (state?.draft.text.trim() || chips.length))));
     const sendLook = sendButtonStyle(colors, outline.color);
     const live = enabled && !state?.delivery?.forcing;
@@ -684,13 +694,13 @@ export default class InlineInput extends View {
         .focus(el => el.bg(sendLook.hover).border_color(sendLook.ring))
       : button.bg(frame.background).text_color(sendLook.disabledText).border_color(sendLook.disabledBorder).cursor_default();
     button = button.disabled(!live)
-      .accessibility_label(label).tooltip(pending ? "Clear the terminal draft and release the waiting message" : "Send message")
+      .accessibility_label(pending ? label + ", " + waiting : label)
+      .tooltip(pending ? waiting + ". Clear the terminal draft and release the waiting message" : "Send message")
       .on_click((_, cx) => { cx.stop_propagation(); this.sendButton(); }).child(label);
     root = root.child(h_flex().w_full().gap(6).items_start().child(body.flex_1().min_w(0).child(popup)).child(button));
     if (chips.length) root = root.child(h_flex().id("attachment-strip").gap(6).px(6).py(3)
       .h(70 * (look.zoom || 1)).flex_none().overflow_x_scrollbar()
       .children(chips.map(item => this.attachment(item, colors, look.zoom || 1, frame.foreground))));
-    if (pending) root = root.child(div().px(6).text_size(11).text_color(frame.muted).child(pending + " pending · waiting on terminal"));
     if (state?.message) root = root.child(div().px(6).text_size(11).text_color(frame.muted).child(state.message));
     return root;
   }
