@@ -640,8 +640,9 @@ def send_message(hc, target, payload, folder, *, timeout=90, cancel_timeout=2, f
 PLACEHOLDER = re.compile(r"\[(?:Image #\d+|Pasted text #\d+[^\]]*)\]")
 
 
-def held_draft(screen, draft):
-    """True when Claude's input box still shows exactly this submission unsent; None while pasting."""
+def held_draft(screen, draft, paths=()):
+    """True when Claude's input box still shows exactly this submission unsent; None while pasting.
+    Attachment paths count whether Claude kept them as text or turned them into an image chip."""
     rows = prompt_rows(screen)
     if not rows:
         return False
@@ -653,19 +654,21 @@ def held_draft(screen, draft):
     text = re.sub(r"\s+", "", PLACEHOLDER.sub("", shown))
     if not shown.strip():
         return False
+    for path in paths:
+        text = text.replace(re.sub(r"\s+", "", path), "", 1)
     # Claude collapses a long paste into a placeholder. hc's draft gate typed into an
     # empty input, so a box holding only placeholders is this submission.
     return text == re.sub(r"\s+", "", draft) or (not text and "[Pasted text #" in shown)
 
 
-def press_held_enter(hc, target, draft, *, settle=1.0, limit=60.0, presses=5):
+def press_held_enter(hc, target, draft, paths=(), *, settle=1.0, limit=60.0, presses=5):
     """Claude Code can drop the Enter that follows a paste while it attaches an image, runs
     hooks or compacts. Press Enter again, at most `presses` times, only while the input box has
     shown exactly this text for `settle` seconds. False means the text is still held."""
     deadline, since = time.monotonic() + limit, None
     try:
         while time.monotonic() < deadline:
-            held = held_draft(command_json([hc, "read", "--json", target], UNCONFIRMED), draft)
+            held = held_draft(command_json([hc, "read", "--json", target], UNCONFIRMED), draft, paths)
             if held is False:
                 return True
             if held is None:
@@ -716,7 +719,7 @@ def submit_entry(base, target, session, draft, items, folder):
         check_target(hc, target)
     payload = "\n".join(([draft] if draft else []) + paths)
     send_message(hc, target, payload, folder)
-    held = claude and not press_held_enter(hc, target, draft)
+    held = claude and not press_held_enter(hc, target, draft, paths)
     warning = "Claude has not taken this message yet. Check its input before sending more." if held else None
     try:
         with (base / "history.lock").open("a") as lock:
