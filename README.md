@@ -3,7 +3,7 @@
 <!-- features -->
 Herdr on pure black, built around one Orchestrator agent.  
 • Orchestrator first: one agent runs every other agent and space.  
-• Message field: image thumbnails, file chips, skills by words in any order, a Send button.  
+• Message field: thumbnails, file chips, file picker, skills by words in any order, a Send button.  
 • Background work: subagents, shells, busy processes, Stop and Undo.  
 • PR links and a Load badge.  
 • Pure black theme: pastel colours, JetBrains Mono.  
@@ -42,7 +42,7 @@ checks the result. [AGENTS.md](AGENTS.md) has every step.
 |---|---|---|
 | Theme | `themes/dark-night.json` | Black background, pastel ANSI colours, accents for remote spaces and agent roles |
 | Layout | `layouts/dark-night.json`, `extras/settings.json` | Herdr's main layout with agents above spaces, JetBrains Mono 13, weight 500, line height 1.2 |
-| Inline input | `mods/dark-night-input/` | Press Cmd+Shift+J to focus the message field below the active terminal. Type a slash after whitespace to choose a skill. |
+| Inline input | `mods/dark-night-input/` | Press Cmd+Shift+J to focus the message field below the active terminal, Cmd+Shift+A to attach files. Type a slash after whitespace to choose a skill. |
 | Role marks | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch`, `mods/roles.js`, `agent-roles.example.json` | Role agents (a `role=` label, or a space or tab named exactly as the role) get a gold crown or a violet eye and sit in a **Team** section at the top of Agents whatever their status |
 | Quiet tabs | `mods/dark-night-agents.patch`, `mods/settle.js` | An agent tab with no activity for 3 days is put away once with Herdr's own `tab.settle` (still running; back when an agent needs you). One you bring back stays until something new happens in it |
 | Profile sections | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch`, `mods/profiles.js`, `mods/profile-ui.js` | With `profile=` labels or `profile_command` in `settings.json`, spaces and the Team's role agents sit under a quiet, foldable section per profile. See [Profile sections](#profile-sections) |
@@ -90,7 +90,9 @@ The **Send** button at the right edge submits the draft as typed. While a delive
 agent, it reads **Send now**: that cancels the waiting delivery and sends it again, only when the agent
 confirms nothing was typed yet.
 
-Paste an image or drop any readable local file. An image shows as a thumbnail: hover for a larger preview,
+Paste an image, drop any readable local file, or click the **paperclip** left of the field (**Cmd+Shift+A**)
+to pick files in the macOS file picker, several at once; Desktop, where screenshots land, is in its sidebar.
+Picked files attach exactly as dropped ones do. An image shows as a thumbnail: hover for a larger preview,
 click to open the original. Any other file shows as a chip with its type icon and size: hover a text file for its
 first lines, click to show it in Finder. Use × to remove an attachment.
 A script can paste the clipboard into the field without focusing it: `herdr-app do dark-night-input.import`
@@ -172,8 +174,9 @@ part of the list has no row here, or a row's image is missing from this README.
 | Feature | Preview | Seeded by |
 |---|---|---|
 | Orchestrator first | `preview.png`, `preview-tasks.png` | stand-in agents, and `hc run` children after the first shot |
-| image thumbnails | `preview-attachments.png` | `scripts/demo-images/` pasted |
+| thumbnails | `preview-attachments.png` | `scripts/demo-images/` pasted |
 | file chips | `preview-attachments.png` | `scripts/demo-files/` pasted |
+| file picker | `preview-attachments.png`, `preview.png` | none: the paperclip left of the field is always shown |
 | skills by words in any order | `preview-tasks.png` | stand-in skills under the stand-in home |
 | Send button | `preview.png` | none: always shown |
 | subagents | `preview-tasks.png` | `scripts/demo-tasks.sh` records and transcripts |

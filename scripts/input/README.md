@@ -48,6 +48,12 @@ removing a draft attachment does not delete its file or history. Failed previews
 filename and removal control. See the mainstream [VS Code attachment controls](https://github.com/microsoft/vscode/blob/592fe365d0b1d99d88882b2715cd3867202d4b31/src/vs/workbench/contrib/chat/browser/attachments/chatAttachmentWidgets.ts#L176-L204)
 and [Zed image preview](https://github.com/zed-industries/zed/blob/9790dd1aee86f8dd2caf07fbeaa3233e759aaaa7/crates/agent_ui/src/mention_set.rs#L1555-L1565).
 
+The paperclip left of the field and Cmd+Shift+A (`dark-night-input.attach` in `keys.json`, Apple Mail's
+Attach Files shortcut) open the system file picker through Herdr's `pickFiles` (an `NSOpenPanel`, several files
+at once). The chosen paths go to the same `attach` request a Finder drop sends, so both share one copy, sniff
+and chip path. One picker opens at a time, a cancel attaches nothing, and files picked after the tab changed are
+not attached to the new tab.
+
 Any other file (a zip, a PDF, a log, a disk image) attaches as a file chip: a type icon, the name, the
 kind and the size. The backend classifies a file by its first 4 KB only and copies it with an APFS clone
 (`cp -c`), so a 500 MB file attaches in about a second without being read. A text file's hover shows at

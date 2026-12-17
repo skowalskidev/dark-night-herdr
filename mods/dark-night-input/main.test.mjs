@@ -573,7 +573,7 @@ test("any file type attaches as a chip with an icon, name and size; text alone g
   const colors={remote:"#7ab8f5",accent_foreground:"#000000",raised:"#1a1b1e",border:"#333333",background:"#000000",foreground:"#c4c6cc",muted:"#888888",popover:"#141518"};
   const nodes=renderTree(f.app,colors);
   const icons=nodes.filter(n=>n.kind==="svg").map(n=>n.extra);
-  assert.deepEqual(icons,["mods/dark-night-input/icons/file-archive.svg","mods/dark-night-input/icons/file-text.svg","mods/dark-night-input/icons/file.svg"]);
+  assert.deepEqual(icons,["mods/dark-night-input/icons/paperclip.svg","mods/dark-night-input/icons/file-archive.svg","mods/dark-night-input/icons/file-text.svg","mods/dark-night-input/icons/file.svg"]);
   for (const text of ["bundle.zip","ARCHIVE · 700 MB","notes.md","TEXT · 5 KB","blob.bin","12 B"])
     assert.ok(nodes.some(n=>n.kids.includes(text)),text);
   assert.ok(nodes.some(n=>n.kids.includes("# Notes\nline")),"text head shown in the hover card");
@@ -746,4 +746,53 @@ test("sending holds the footer still: the pending state adds no row", async () =
   assert.equal(f.app.session("t1").delivery.pending, 1);
   f.sends[0].res({ sent: true }); await wait(); f.app.poll(); f.settle();
   assert.deepEqual(f.sizes().slice(before), [], "no resize from send to confirmation: " + f.sizes());
+});
+
+test("the paperclip and Cmd+Shift+A attach picked files through the drop's own request", async () => {
+  const picks = [], requests = [];
+  const f = fixture(null, { pickFiles: options => new Promise(resolve => picks.push({ options, resolve })) });
+  f.app.request = (action, target, payload) => {
+    if (action === "history") return Promise.resolve({ history: [] });
+    if (action === "preview") return Promise.resolve({ attachments: [] });
+    requests.push({ action, target, payload });
+    return Promise.resolve({ attachments: payload.attachments.map(path => ({ path, name: path.split("/").pop() })) });
+  };
+  f.app.pickAttachments();
+  f.app.pickAttachments();
+  await wait();
+  assert.equal(picks.length, 1, "one picker at a time");
+  assert.deepEqual({ ...picks[0].options }, { multiple: true, prompt: "Attach" });
+  picks[0].resolve(["/Users/me/Desktop/Screenshot.png", "/Users/me/notes.pdf"]); await wait(); await wait();
+  f.app.import("attach", ["/Users/me/drop.png"]); await wait(); await wait();
+  assert.deepEqual(JSON.parse(JSON.stringify(requests)), [
+    { action: "attach", target: "t1", payload: { session: "t1", attachments: ["/Users/me/Desktop/Screenshot.png", "/Users/me/notes.pdf"] } },
+    { action: "attach", target: "t1", payload: { session: "t1", attachments: ["/Users/me/drop.png"] } }]);
+  assert.deepEqual([...f.app.session("t1").draft.attachments.map(item => item.name)], ["Screenshot.png", "notes.pdf", "drop.png"]);
+  f.app.pickAttachments(); await wait();
+  picks[1].resolve(null); await wait(); await wait();
+  assert.equal(requests.length, 2, "a cancel attaches nothing");
+  assert.equal(f.app.picking, false);
+});
+
+test("a failed picker shows its error and files picked after a tab switch are never misfiled", async () => {
+  const picks = [];
+  const f = fixture(null, { pickFiles: () => new Promise((resolve, reject) => picks.push({ resolve, reject })) });
+  const actions = [];
+  f.app.request = action => { actions.push(action); return Promise.resolve(action === "history" ? { history: [] } : { attachments: [] }); };
+  f.app.pickAttachments(); await wait();
+  picks[0].reject(Error("The picker failed.")); await wait(); await wait();
+  assert.equal(f.app.session("t1").message, "The picker failed.");
+  f.app.pickAttachments(); await wait();
+  f.changeTarget("t2");
+  picks[1].resolve(["/Users/me/a.png"]); await wait(); await wait();
+  assert.ok(!actions.includes("attach"));
+  assert.equal(f.app.session("t2").draft.attachments.length, 0);
+  assert.match(f.app.session("t1").message, /Pick the files again/);
+});
+
+test("the attach command from keys.json opens the picker", async () => {
+  let opened = 0;
+  fixture("attach", { pickFiles: () => { opened++; return Promise.resolve(null); } });
+  await wait(); await wait();
+  assert.equal(opened, 1);
 });

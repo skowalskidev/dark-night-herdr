@@ -1,6 +1,6 @@
 import { View, div, image, svg } from "gpui-kit";
 import { Textarea, TextareaState, Popup, HoverCard, Button, VirtualListScrollHandle, v_virtual_list, h_flex, v_flex } from "gpui-base";
-import { appHome, readTextFile, agents, checking, exec, focused, nextCommand, props, run, settings, theme, watchFolder, writeTextFile } from "herdr";
+import { appHome, readTextFile, agents, checking, exec, focused, nextCommand, pickFiles, props, run, settings, theme, watchFolder, writeTextFile } from "herdr";
 import { sourceAgent } from "./input-target.js";
 import { createDelivery, recoveryDraft } from "./input-delivery.js";
 import { createSkillIndex } from "./skill-index.js";
@@ -178,6 +178,7 @@ export default class InlineInput extends View {
         const command = await nextCommand();
         if (command === "focus") { this.poll(); this.field.focus(); }
         if (command === "paste") this.paste();
+        if (command === "attach") this.pickAttachments();
         // A script's paste into the field, focused or not (scripts/workspace.sh, whose window stays behind):
         // the skill menu opens for what it inserted.
         if (command === "import") this.import("paste", undefined, true);
@@ -402,6 +403,24 @@ export default class InlineInput extends View {
   paste() {
     if (this.fieldFocused) this.import("paste");
     else run("terminal.paste");
+  }
+
+  // The paperclip and Cmd+Shift+A: the system file picker (Herdr's pickFiles),
+  // then the exact path a Finder drop takes. One picker at a time; a cancel
+  // attaches nothing; files picked after a tab switch are never misfiled.
+  pickAttachments() {
+    const target = this.target;
+    if (!target || target !== this.current() || this.picking) return;
+    this.picking = true;
+    this.cx.spawn(async () => {
+      try {
+        const paths = await pickFiles({ multiple: true, prompt: "Attach" });
+        if (!paths?.length) return;
+        if (this.target === target) this.import("attach", paths);
+        else this.notice(target, "The tab changed before attaching. Pick the files again.");
+      } catch (error) { this.notice(target, error.message); }
+      finally { this.picking = false; this.field.focus(); this.cx.notify(); }
+    });
   }
 
   import(operation, paths, suggest = false) {
@@ -697,7 +716,15 @@ export default class InlineInput extends View {
       .accessibility_label(pending ? label + ", " + waiting : label)
       .tooltip(pending ? waiting + ". Clear the terminal draft and release the waiting message" : "Send message")
       .on_click((_, cx) => { cx.stop_propagation(); this.sendButton(); }).child(label);
-    root = root.child(h_flex().w_full().gap(6).items_start().child(body.flex_1().min_w(0).child(popup)).child(button));
+    // A ghost icon button left of the field, where chat composers put attach.
+    const clip = Button.new("inline-attach").flex_none().p(4).rounded(5).border_1().border_color(frame.background)
+      .bg(frame.background).text_color(frame.muted).cursor_pointer()
+      .hover(el => el.text_color(frame.foreground).bg(colors.selected))
+      .focus(el => el.text_color(frame.foreground).border_color(sendLook.ring))
+      .accessibility_label("Attach files").tooltip("Attach files (⇧⌘A)")
+      .on_click((_, cx) => { cx.stop_propagation(); this.pickAttachments(); })
+      .child(svg("mods/dark-night-input/icons/paperclip.svg").size(16 * (look.zoom || 1)));
+    root = root.child(h_flex().w_full().gap(6).items_start().child(clip).child(body.flex_1().min_w(0).child(popup)).child(button));
     if (chips.length) root = root.child(h_flex().id("attachment-strip").gap(6).px(6).py(3)
       .h(70 * (look.zoom || 1)).flex_none().overflow_x_scrollbar()
       .children(chips.map(item => this.attachment(item, colors, look.zoom || 1, frame.foreground))));
