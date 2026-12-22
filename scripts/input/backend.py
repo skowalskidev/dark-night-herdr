@@ -12,6 +12,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 import uuid
@@ -661,27 +662,63 @@ def held_draft(screen, draft, paths=()):
     return text == re.sub(r"\s+", "", draft) or (not text and "[Pasted text #" in shown)
 
 
-def press_held_enter(hc, target, draft, paths=(), *, settle=1.0, limit=60.0, presses=5):
+def press_held_enter(hc, target, draft, paths=(), *, settle=1.0, limit=60.0, presses=5, answered=None, stop=None, clear=False):
     """Claude Code can drop the Enter that follows a paste while it attaches an image, runs
     hooks or compacts. Press Enter again, at most `presses` times, only while the input box has
-    shown exactly this text for `settle` seconds. False means the text is still held."""
-    deadline, since = time.monotonic() + limit, None
-    try:
-        while time.monotonic() < deadline:
+    shown exactly this text for `settle` seconds. False means the text is still held.
+
+    hc answers a send only once a turn started, or after 5 s without one. `answered` is set then, so
+    this can watch from the paste on. Until it is set, an empty box means the text is not pasted yet,
+    and nothing is pressed unless the box was seen without this text first (`clear`): text that was
+    already there is not this submission. `stop` ends the watch of a send that failed."""
+    deadline, since = None, None
+    while not (stop and stop.is_set()):
+        # Read before the screen: an answer that lands in between must not make an old screen final.
+        done = answered is None or answered.is_set()
+        if done:
+            deadline = deadline or time.monotonic() + limit
+            if time.monotonic() >= deadline:
+                return False
+        try:
             held = held_draft(command_json([hc, "read", "--json", target], UNCONFIRMED), draft, paths)
             if held is False:
-                return True
-            if held is None:
+                if done:
+                    return True
+                since, clear = None, True
+            elif held is None:
                 since = None
             elif since is None:
                 since = time.monotonic()
-            elif presses and time.monotonic() - since >= settle:
-                command_json([hc, "keys", "--json", target, "enter"], UNCONFIRMED)
+            elif presses and (done or clear) and time.monotonic() - since >= settle:
                 presses, since = presses - 1, None
-            time.sleep(.1)
+                command_json([hc, "keys", "--json", target, "enter"], UNCONFIRMED)
+        except ValueError:
+            if done:
+                return True
+            since = None
+        time.sleep(.1 if done else .2)
+    return True
+
+
+def send_and_submit(hc, target, payload, folder, draft, paths):
+    """Send, and press a dropped Enter again without waiting for hc's answer. False: still held."""
+    try:
+        clear = held_draft(command_json([hc, "read", "--json", target], UNCONFIRMED), draft, paths) is False
     except ValueError:
-        return True
-    return False
+        clear = False
+    answered, stop, result = threading.Event(), threading.Event(), []
+    watch = threading.Thread(target=lambda: result.append(
+        press_held_enter(hc, target, draft, paths, answered=answered, stop=stop, clear=clear)), daemon=True)
+    watch.start()
+    try:
+        send_message(hc, target, payload, folder)
+        answered.set()
+        watch.join()
+    except BaseException:
+        stop.set()
+        watch.join()
+        raise
+    return bool(result and result[0])
 
 
 def submit(base, target, session, draft, items, delivery):
@@ -718,8 +755,11 @@ def submit_entry(base, target, session, draft, items, folder):
     if paths:
         check_target(hc, target)
     payload = "\n".join(([draft] if draft else []) + paths)
-    send_message(hc, target, payload, folder)
-    held = claude and not press_held_enter(hc, target, draft, paths)
+    if claude:
+        held = not send_and_submit(hc, target, payload, folder, draft, paths)
+    else:
+        send_message(hc, target, payload, folder)
+        held = False
     warning = "Claude has not taken this message yet. Check its input before sending more." if held else None
     try:
         with (base / "history.lock").open("a") as lock:

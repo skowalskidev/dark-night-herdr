@@ -6,6 +6,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -49,6 +50,9 @@ elif action == 'read':
     presses = Path(os.environ['HC_LOG']).with_name('presses')
     taken = os.environ.get('HC_TAKEN_AFTER')
     done = taken and presses.exists() and int(presses.read_text()) >= int(taken)
+    # With HC_ANSWER_AFTER the text shows only once it was pasted, unless HC_TYPED says a person typed it before.
+    done = done or ('HC_ANSWER_AFTER' in os.environ and not os.environ.get('HC_TYPED')
+                    and not presses.with_name('pasted').exists())
     print(json.dumps(dict(complete=True,how='screen',text='────\\n❯\\n────' if done else os.environ.get('HC_READ_TEXT','────\\n❯\\n────'))))
 elif action == 'attach':
     sys.stdout.write(os.environ.get('HC_PAINT',''))
@@ -81,6 +85,14 @@ elif action == 'connect':
             continue
         if method == 'terminal.send':
             log(['send','--json','--',params['terminal'],params['text']])
+            if 'HC_ANSWER_AFTER' in os.environ:  # like hc: answer when a turn starts, else after a few seconds
+                here = Path(os.environ['HC_LOG'])
+                here.with_name('pasted').touch()
+                end = time.time() + float(os.environ['HC_ANSWER_AFTER'])
+                while time.time() < end and not (os.environ.get('HC_TAKEN_AFTER') and here.with_name('presses').exists()
+                        and int(here.with_name('presses').read_text()) >= int(os.environ['HC_TAKEN_AFTER'])):
+                    time.sleep(.02)
+                log(['answered'])
             if os.environ.get('HC_MALFORMED'):
                 reply(json.loads(os.environ['HC_MALFORMED'])); continue
             if os.environ.get('HC_WAIT') and (pending is None or os.environ.get('HC_WAIT_ALL')):
@@ -281,8 +293,8 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
         self.assertTrue(self.call("send", data=payload)["sent"])
         self.env.update(HC_FOREGROUND="zsh", HC_ARGV=json.dumps(["zsh", launcher]))
         self.call("send", data=payload, fail=True)
-        # A Claude send reads the input box once; an empty box presses nothing.
-        self.assertEqual([c[0] for c in self.calls()], ["get","send","read","get"])
+        # A Claude send also reads the input box, any number of times; an empty box presses nothing.
+        self.assertEqual([c[0] for c in self.calls() if c[0]!="read"], ["get","send","get"])
 
     def test_paste_and_submit_indented_multiline_text(self):
         text = "if ok:\r\n\tfirst()\r\tsecond()"
@@ -432,6 +444,31 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
         self.assertEqual(self.call("send",data=dict(target="t1",session="t1",text="see this",attachments=[item])),{"sent":True})
         self.assertEqual([c[-1] for c in self.calls()[start:] if c[0]=="keys"],["enter"])
 
+    def test_a_dropped_enter_is_pressed_again_before_hc_answers(self):
+        # hc answers a send only when a turn starts, or after 5 s: until then the text sat in the box.
+        self.env.update(HC_APP="claude-code",HC_FOREGROUND="claude",HC_ANSWER_AFTER="5",HC_TAKEN_AFTER="1",
+                        HC_READ_TEXT="────\n❯ see this\n────")
+        began=time.monotonic()
+        self.assertEqual(self.call("send",data=dict(target="t1",session="t1",text="see this")),{"sent":True})
+        self.assertLess(time.monotonic()-began,3.5,"the box was watched only after hc answered")
+        seen=[c[0] for c in self.calls() if c[0] in {"send","keys","answered"}]
+        self.assertEqual(seen,["send","keys","answered"],"one Enter, before hc's answer, and one send")
+
+    def test_text_already_in_the_box_gets_no_enter_before_hc_answers(self):
+        self.env.update(HC_APP="claude-code",HC_FOREGROUND="claude",HC_ANSWER_AFTER="2.5",HC_TYPED="1",HC_TAKEN_AFTER="1",
+                        HC_READ_TEXT="────\n❯ see this\n────")
+        self.call("send",data=dict(target="t1",session="t1",text="see this"))
+        seen=[c[0] for c in self.calls() if c[0] in {"send","keys","answered"}]
+        self.assertEqual(seen,["send","answered","keys"])
+
+    def test_a_failed_send_ends_the_watch(self):
+        self.env.update(HC_APP="claude-code",HC_FOREGROUND="claude",HC_ANSWER_AFTER=".3",HC_FAIL="send",
+                        HC_READ_TEXT="────\n❯ see this\n────")
+        began=time.monotonic()
+        self.call("send",data=dict(target="t1",session="t1",text="see this"),fail=True)
+        self.assertLess(time.monotonic()-began,3)
+        self.assertFalse(any(c[0]=="keys" for c in self.calls()))
+
     def test_held_enter_is_bounded_and_reports_text_still_held(self):
         from unittest.mock import patch
         backend=self.backend()
@@ -441,6 +478,12 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
         with patch.dict(os.environ,dict(self.env,HC_READ_TEXT="────\n❯ [Image #9]see this\n────\n  Pasting…")):
             self.assertFalse(backend.press_held_enter(str(self.hc),"t1","see this",settle=.05,limit=.5))
         self.assertEqual(sum(c[0]=="keys" for c in self.calls()),3)
+        import threading
+        answered,stop=threading.Event(),threading.Event()
+        threading.Timer(1.5,stop.set).start()
+        with patch.dict(os.environ,dict(self.env,HC_READ_TEXT="────\n❯ [Image #9]see this\n────")):
+            backend.press_held_enter(str(self.hc),"t1","see this",settle=.05,presses=2,answered=answered,stop=stop,clear=True)
+        self.assertEqual(sum(c[0]=="keys" for c in self.calls()),5,"the same bound holds while hc has not answered")
 
     def test_timeout_requests_cancel_and_waits_for_acknowledgement(self):
         with self.assertRaisesRegex(ValueError,"cancelled before typing"):
