@@ -122,9 +122,11 @@ Each submission stays its own entry, matching Claude Code's
 [message queue](https://code.claude.com/docs/en/interactive-mode#queue-messages-while-claude-works).
 Claude Code can drop the Enter that follows a paste while it attaches an image (`Pasting…`), runs
 hooks or compacts, leaving the text in its input where the next message would append to it.
-After a confirmed Claude send, the adapter reads the input box. While it holds exactly this
-submission (image and pasted-text placeholders aside) for one second, it presses Enter, at most five
-times within 60 seconds. Any other text, an empty box or a queued message stops it. If the text is
+The adapter watches the input box from the moment it sends, because `hc` answers only when a turn
+starts or after about five seconds without one. While the box holds exactly this submission (image and
+pasted-text placeholders aside) for one second, it presses Enter, at most five times and for at most
+60 seconds after the answer. Text that was in the box before the send gets no Enter until `hc` has
+answered. Any other text, an empty box or a queued message stops it. If the text is
 still held, the send reports a warning instead of a failure, so the draft is never restored twice.
 
 The bridge uses the documented [framed API](https://github.com/herdrdev/herdr-core/blob/master/schema/README.md)
