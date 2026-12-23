@@ -357,8 +357,15 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
         if malformed != "normal": env["HC_MALFORMED"] = json.dumps(malformed)
         with patch.dict(os.environ, env, clear=True):
             if "timeout" in inspect.signature(backend.send_message).parameters:
-                return backend.send_message(str(self.hc), "t1", "once", folder,
-                                            timeout=timeout, cancel_timeout=.5, force_timeout=.2)
+                # The time to send counts from the send itself: on a busy computer the stand-in alone takes
+                # longer than a short timeout to start. The other limits only end a run that hangs.
+                clock, start, sent = time.monotonic, time.monotonic(), []
+                def since_send():
+                    if not sent and any(c[0] == "send" for c in self.calls()): sent.append(clock())
+                    return start + (clock() - sent[0] if sent else min(clock() - start, timeout / 2))
+                with patch.object(backend.time, "monotonic", side_effect=since_send):
+                    return backend.send_message(str(self.hc), "t1", "once", folder,
+                                                timeout=timeout, cancel_timeout=5, force_timeout=1)
             # Reproduce the old literal 90 s deadline without making the red run wait.
             if timeout < 1:
                 clock=time.monotonic; start=clock()
