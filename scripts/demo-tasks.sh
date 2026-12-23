@@ -20,6 +20,7 @@ waits="$HOME/.local/state/herdr/waits"
 if [ "${2:-}" = remote ]; then
   mkdir -p "$transcripts" && : > "$transcripts/agent-a3atlas.jsonl"
   record a3atlas working "Stitch sky tiles"
+  rm -f "$HOME/.demo-pids/$$"   # nothing left to stop
   exit 0
 fi
 mkdir -p "$transcripts" "$outputs" "$waits"
@@ -31,7 +32,7 @@ hold() {  # hold <output file>: a process keeps it open, as a running shell task
 }
 "$1" -c 'end=$((SECONDS + 300)); while [ "$SECONDS" -lt "$end" ]; do :; done' </dev/null &
 render=$! pids="$!"
-trap 'kill $pids 2>/dev/null' EXIT HUP TERM
+trap 'kill $pids 2>/dev/null; rm -f "$HOME/.demo-pids/$$"' EXIT HUP TERM
 
 for a in a1sky a2plan; do : > "$transcripts/agent-$a.jsonl"; done
 for b in b1tiles b2merge b3mount b4tests b5moon; do : > "$outputs/$b.output"; done

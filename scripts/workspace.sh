@@ -61,10 +61,20 @@ repo="$fake/dev/night-owl" trees="$fake/.herdr/worktrees/night-owl"
 acme_hq="$fake/work/acme" acme="$fake/work/acme/star-atlas" client_hq="$fake/work/client" client="$fake/work/client/sky-almanac"
 tool="$seed/window"   # scripts/window.swift: window id, icon count, colours, paste, chrome
 # What a run writes in the stand-in home: removed before and after, so the cache stays as seeded.
-scrub() { rm -rf "$fake/.claude/projects" "$fake/.claude/sessions" "$fake/.local/state/herdr" "$fake/.demo-profile-renames" "$fake/.start-tasks"; }
+scrub() { rm -rf "$fake/.claude/projects" "$fake/.claude/sessions" "$fake/.local/state/herdr" "$fake/.demo-profile-renames" "$fake/.start-tasks" "$fake/.demo-pids"; }
 outputs="/private/tmp/claude-$(id -u)/$(printf %s "$fake" | sed 's/[^A-Za-z0-9]/-/g')"   # the stand-in shells' output files
 export DEMO_GH_LOG="$home/gh.log"
+# The stand-in background work runs in process groups of its own (as Claude Code's shells do), so ending the
+# window's session leaves it running. Each one is named by its id in .demo-pids: stop its group.
+stop_stand_ins() {
+  local f
+  for f in "$fake"/.demo-pids/*; do
+    [ -e "$f" ] || continue
+    kill -- "-${f##*/}" 2>/dev/null || kill "${f##*/}" 2>/dev/null || true   # not yet its own group: the process
+  done
+}
 cleanup() {
+  stop_stand_ins
   [ -x "$tool" ] && "$tool" paste "$board" --text "" 2>/dev/null || true
   hc machine rm cloud-box >/dev/null 2>&1 || true
   HC_SESSION="$remote" hc server stop >/dev/null 2>&1 || true
