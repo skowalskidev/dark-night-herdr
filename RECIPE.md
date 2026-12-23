@@ -2,7 +2,7 @@
 
 Herdr on pure black, built around one Orchestrator agent.  
 • Orchestrator first: one agent runs every other agent and space.  
-• Message field: image thumbnails, file chips, skills by words in any order, a Send button.  
+• Message field: thumbnails, file chips, file picker, skills by words in any order, a Send button.  
 • Background work: subagents, shells, busy processes, Stop and Undo.  
 • PR links and a Load badge.  
 • Pure black theme: pastel colours, JetBrains Mono.  
