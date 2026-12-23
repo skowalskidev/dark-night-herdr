@@ -68,4 +68,4 @@ Expect `exit 0` and `"errors": []`. Report the files installed, any `.bak` files
 ## Inline input
 
 The installer includes the `dark-night-input` mod, private request bridge and local clipboard/font helpers.
-Press Cmd+Shift+J to focus the field. See [input checks](scripts/input/README.md).
+Press Cmd+Shift+J to focus the field and Cmd+Shift+A (or the paperclip) to attach files from the macOS file picker. See [input checks](scripts/input/README.md).

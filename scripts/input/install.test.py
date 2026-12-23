@@ -71,7 +71,7 @@ class InputInstallationTests(unittest.TestCase):
                     install.install(profile, check=True)
             self.assertEqual(json.loads(keys.read_text()), {
                 "terminal":{}, "global":{"cmd-v":"terminal.paste"}, "layout:other":{"cmd-k":"keep"},
-                "layout:dark-night":{"cmd-v":"dark-night-input.paste","cmd-shift-j":"dark-night-input.focus"}})
+                "layout:dark-night":{"cmd-v":"dark-night-input.paste","cmd-shift-j":"dark-night-input.focus","cmd-shift-a":"dark-night-input.attach"}})
             self.assertEqual(json.loads(custom_state.read_text())["theme"], "keep")
             mod = profile / "mods" / install.MOD
             for name in install.HELPERS:

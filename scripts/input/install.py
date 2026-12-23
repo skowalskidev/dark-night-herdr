@@ -16,7 +16,7 @@ from backend import input_state
 ROOT = Path(__file__).resolve().parents[2]
 MOD = "dark-night-input"
 HELPERS = ("input-target.js", "input-delivery.js", "skill-index.js", "styles.js")
-ICONS = tuple(f"icons/{name}.svg" for name in ("file", "file-text", "file-archive", "file-pdf"))
+ICONS = tuple(f"icons/{name}.svg" for name in ("file", "file-text", "file-archive", "file-pdf", "paperclip"))
 BINARIES = {"clipboard": "Clipboard.swift", "font-metrics": "FontMetrics.swift"}
 
 
@@ -30,7 +30,7 @@ def bindings(current):
         general.setdefault("cmd-v", "terminal.paste")
         keys["global"] = general
     local = dict(keys.get("layout:dark-night", {}))
-    local.update({"cmd-v": MOD + ".paste", "cmd-shift-j": MOD + ".focus"})
+    local.update({"cmd-v": MOD + ".paste", "cmd-shift-j": MOD + ".focus", "cmd-shift-a": MOD + ".attach"})
     keys["layout:dark-night"] = local
     return keys
 
