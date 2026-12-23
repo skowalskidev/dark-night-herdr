@@ -92,12 +92,13 @@ export function recordFile(id, { home, uid, cwd, session }) {
   return `/private/tmp/claude-${uid}/${project}/${session}/tasks/${id}.output`;
 }
 
-// `stat -f "%B %m %N" <files>` → Map(path → { born, changed }) in ms.
+// `stat -f "%B %m %N" <files>` → Map(path → { born, changed }) in ms; a file system that keeps no
+// creation time says 0: born is null.
 export function parseStat(text) {
   const out = new Map();
   for (const line of (text ?? "").split("\n")) {
     const m = /^(\d+) (\d+) (.+)$/.exec(line);
-    if (m) out.set(m[3], { born: +m[1] * 1000, changed: +m[2] * 1000 });
+    if (m) out.set(m[3], { born: +m[1] * 1000 || null, changed: +m[2] * 1000 });
   }
   return out;
 }

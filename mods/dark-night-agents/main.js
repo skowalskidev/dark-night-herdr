@@ -2,13 +2,14 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, watchFolder, readTextFile, home, appHome, exec, hc, checking, notify } from "herdr";
+import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, watchFolder, readTextFile, home, appHome, exec, hc, checking, notify, machines } from "herdr";
 import { roleFor, followRoles, agentRoleIndex, agentRoles } from "./roles.js";
 import { readCommands, commandArgs, parseProfile, groupByProfile, orderSections, labelProfile, pickProfile } from "./profiles.js";
 import { tabsToSettle } from "./settle.js";
 import { profileHeader, profileDivider, openProfileMenu, saveProfileLabel } from "./profile-ui.js";
 import { attentionGlyph, machineOf, needsAttention, statusColor, summarize, workerStatus, styleRow, selectedAgent } from "./sidebar.js";
 import { backgroundItems, busyProcesses, claudeProcesses, dueStaleAlerts, finishedAt, groupStillOwned, loadLevel, mergeHistory, parseHolders, parseLoad, parsePs, parseStat, parseWaits, pickPr, prLookupsDue, prQuery, recordFile, splitFinished, stopGroup, UNDO_MS, HISTORY_KEEP_MS } from "./background.js";
+import { followMachines, oldSince, parseRemote, remoteArgs, REMOTE_TIMEOUT_MS, unplacedWorkers, withLastKnown } from "./remote.js";
 
 // Agent roles get the remote cloud's treatment (see dark-night-spaces): role colour + icon, from the config's one source.
 let roles = [];   // set by followRoles from init
@@ -76,13 +77,16 @@ function workerCounts(t, records) {
     .when(waiting > 0, el => el.child(h_flex().gap(2).items_center().text_color(statusColor(t, "blocked"))
       .child(attentionBadge(t)).child(String(waiting))));
 }
-const machineTag = (t, machine) => h_flex().flex_none().gap(3).items_center().text_size(10).text_color(t.remote ?? t.accent)
-  .child(svg("mods/dark-night-spaces/cloud.svg").size(11)).child(machine);
+// old: since when the row is only the machine's last known state (ms), else null.
+const machineTag = (t, machine, old = null) => h_flex().flex_none().gap(3).items_center().text_size(10).text_color(old === null ? t.remote ?? t.accent : t.dim)
+  .child(svg("mods/dark-night-spaces/cloud.svg").size(11)).child(old === null ? machine : `${machine} \u00b7 old ${duration(Date.now() - old)}`);
 const SORTS = [
   { id: "priority", label: "Priority", icon: "clock" },
   { id: "grouped", label: "Grouped by space", icon: "layers" },
 ];
 const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[0];
+const ELSEWHERE_LABEL = "Other machines";   // remote workers under no agent listed here
+const WORD = { blocked: "Needs you", error: "Needs you", working: "Working", done: "Finished", idle: "Idle" };
 const TEAM_LABEL = "Team";   // the role agents' section (name from research: Claude Code agent teams, AutoGen teams)
 const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
 const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working" };
@@ -99,6 +103,12 @@ function duration(ms) {
 function icon(p, size, color) {
   if (!p?.icon) return null;
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
+}
+
+// A working task's spinner; still and grey when it is only the last known state.
+function spinner(t, size, old = null) {
+  const glyph = svg("mods/workspace-chrome/spinner.svg").size(size).mx(1).flex_none();
+  return old === null ? glyph.text_color(statusColor(t, "working")).spin(900) : glyph.text_color(t.dim);
 }
 
 // Machine load beside the Agents title: the 1-minute load average against the core count.
@@ -159,6 +169,7 @@ export default class Agents extends View {
     // Background work and machine load: ps, sysctl and `hc get`, gently, only while the window shows.
     this.work = new Map();
     this.sessions = new Map();
+    this.remote = new Map();   // machine → its workers and what they run (mods/remote.js)
     this.openFinished = new Set();   // agents whose finished background tasks are unfolded
     this.stopping = new Map();   // agent:task → { target, at, task }: a Stop that Undo can still cancel
     this.prs = new Map();   // folder\0branch → { at, pr, pending }: gh answers, kept PR_TTL_MS
@@ -198,6 +209,7 @@ export default class Agents extends View {
   // times, the busy processes in its tree, and the load. Process names only (ps comm), never arguments.
   scan(cx) {
     if (this.scanning || checking() || (window()?.visible === false && !this.scanCovered)) return;
+    this.scanRemote(cx);
     this.scanning = true;
     cx.spawn(async (cx) => {
       try {
@@ -233,7 +245,7 @@ export default class Agents extends View {
         const seen = { holders, procs, waits: parseWaits(beacons.stdout, now, procs) };
         this.work = new Map(found.map((f) => [f.address, { items: backgroundItems(f.records, times, now, f.where, seen), busy: f.busy, claude: f.claude }]));
         this.procs = procs;
-        this.keepHistory(found, now);
+        this.keepHistory(this.work, new Map(found.map((f) => [f.address, f.name])), now);
         this.alertStale(now);
         cx.notify();
         if (!this.prBusy) {
@@ -252,11 +264,40 @@ export default class Agents extends View {
     });
   }
 
+  // The same for workers on other machines: one call per machine per scan, never two at once, and never waited
+  // for by the local scan. A machine that doesn't answer keeps its last picture, marked old (mods/remote.js).
+  scanRemote(cx) {
+    for (const [machine, workers] of followMachines(this.remote, terminals(), machines(), Date.now())) {
+      const known = this.remote.get(machine);
+      if (known.asking) continue;
+      known.asking = true;
+      cx.spawn(async (cx) => {
+        let work = null;
+        try {
+          work = parseRemote((await exec("sh", remoteArgs(workers), { on: machine, timeout: REMOTE_TIMEOUT_MS })).stdout, workers, Date.now());
+        } catch {}
+        const now = Date.now();
+        known.asking = false;
+        if (work) {
+          Object.assign(known, { work, at: now, failed: null });
+          this.keepHistory(work, new Map(workers.map((k) => [k.address, k.name])), now);
+        } else known.failed ??= now;
+        cx.notify();
+      });
+    }
+  }
+
+  // An agent's background work, here or on its machine.
+  workOf(address) {
+    const machine = machineOf({ address });
+    return machine ? this.remote.get(machine)?.work.get(address) : this.work.get(address);
+  }
+
   // Finished tasks older than a day leave the live list; History keeps them, even after their agent ends.
-  keepHistory(found, now) {
-    const names = new Map(found.map((f) => [f.address, f.name]));
+  // work: address → its tasks; names: address → what History calls the agent.
+  keepHistory(work, names, now) {
     const fresh = [];
-    for (const [address, w] of this.work) {
+    for (const [address, w] of work) {
       for (const i of splitFinished(w.items, now).archived) {
         fresh.push({ key: `${address}:${i.id}`, agent: names.get(address) || address, title: i.title, kind: i.kind, finished: finishedAt(i) });
       }
@@ -443,13 +484,17 @@ export default class Agents extends View {
     return this.sessions.get(claude.pid);
   }
 
-  // Rows under an agent for its background subagents and shells, then its busiest processes.
-  workRows(t, a, now) {
-    const w = this.work.get(a.address);
+  // Rows under an agent for its background subagents and shells, then its busiest processes. lines: the tree
+  // lines of the row above, when it is a sub-agent's. old: the rows are the last known state, from then.
+  workRows(t, a, now, lines = [], old = null) {
+    const w = this.workOf(a.address);
     if (!w) return [];
+    if (old !== null) now = old;
     const line = (id, glyph, text, right, tip) => h_flex()
       .id(id).pl(39).pr(8).h(24).flex_none().gap(7).items_center().text_size(12).rounded(8)
-      .when(Boolean(tip), (el) => el.tooltip(tip))
+      .when(Boolean(tip), (el) => el.tooltip(old === null ? tip : `Last known state. ${tip}`))
+      .when(lines.length > 0, (el) => el.child(h_flex().flex_none().self_stretch().mr(-7).children(lines.map((l) => div().self_start().mt(-4).w(9).h(28).mr(4).flex_none()
+        .when(l === "├" || l === "│", (el) => el.border_l(1.5).border_color(t.input))))))
       .child(div().w(9).h(17).mr(4).flex_none().self_start().mt(-4).border_l(1.5).border_b(1.5).rounded_bl(6).border_color(t.input))
       .child(glyph)
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(text))
@@ -478,7 +523,7 @@ export default class Agents extends View {
       if (i.phase === "queued") right.push(badge(t.dim, "queued"));
       if (i.born) right.push(age(now - i.born));
       right.push(i.phase === "working"
-        ? svg("mods/workspace-chrome/spinner.svg").size(11).mx(1).flex_none().text_color(statusColor(t, "working")).spin(900)
+        ? spinner(t, 11, old)
         : i.phase === "finished"
           ? div().size(7).mx(3).flex_none().rounded(4).bg(t.dim)
           : div().size(7).mx(3).flex_none().rounded(4).border(1.5).border_color(t.dim));
@@ -515,7 +560,7 @@ export default class Agents extends View {
   }
 
   workCount(a) {
-    const w = this.work.get(a.address);
+    const w = this.workOf(a.address);
     if (!w) return { items: 0, stale: 0, queued: 0, cpu: 0 };
     const live = w.items.filter((i) => i.phase !== "finished");
     return { items: live.length, stale: live.filter((i) => i.phase === "stale").length, queued: live.filter((i) => i.phase === "queued").length, cpu: w.busy.total };
@@ -659,7 +704,7 @@ export default class Agents extends View {
     });
   }
 
-  subRow(t, s, shown, compact) {
+  subRow(t, s, shown, compact, old = null) {
     const k = s.t;
     const st = workerStatus(k, this.listed);
     const pic = icon(k.program, 14, t.foreground);
@@ -668,7 +713,9 @@ export default class Agents extends View {
     const pr = machine ? null : this.prFor({ cwd: k.cwd, branch: null, name: k.name });
     return h_flex()
       .id(`sub-${k.address}`)
-      .pl(39)
+      .pl(s.lines.length ? 39 : 8)
+      .when(Boolean(machine), el => el.tooltip(old === null ? `${WORD[k.status] ?? "No status"} on ${machine}`
+        : `${machine} can't be reached. Last known state, ${duration(Date.now() - old)} ago: ${WORD[k.status] ?? "no status"}`))
       .pr(8)
       .rounded(8)
       .h(26)
@@ -683,15 +730,15 @@ export default class Agents extends View {
         .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
       .child(div().flex_1().truncate().text_color(on ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.address))
-      .when(Boolean(machine), el => el.child(div().flex_none().ml(6).mr(6).child(machineTag(t, machine))))
+      .when(Boolean(machine), el => el.child(div().flex_none().ml(6).mr(6).child(machineTag(t, machine, old))))
       .when(Boolean(pr), el => el.child(div().flex_none().ml(6).mr(6).child(prLink(t, k.address, pr))))
-      .child(this.status(t, { status: st }, compact));
+      .child(this.status(t, { status: st }, compact, old));
   }
 
   // compact: a ! for blocked where a header already says "Needs you".
-  status(t, a, compact = false) {
+  status(t, a, compact = false, old = null) {
     const color = statusColor(t, a.status);
-    if (a.status === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).mx(1).flex_none().text_color(color).spin(900);
+    if (a.status === "working") return spinner(t, 12, old);
     if (needsAttention(a.status) && compact) return attentionBadge(t);
     if (needsAttention(a.status)) return div().flex_none().px(6).h(18).rounded(5).bg(color + "26").text_size(10.5).font_semibold().text_color(color).flex().items_center().child("Needs you");
     // Idle: a ring; done: a dot.
@@ -707,12 +754,15 @@ export default class Agents extends View {
     const sort = sortOf();
     let list = agents();
     this.listed = new Map(list.map((a) => [a.address, a.status]));
-    const all = terminals();
+    const listedNow = terminals();
+    const layouts = machines();
+    const all = withLastKnown(listedNow, this.remote, layouts);
     const labelsOf = new Map(all.map((k) => [k.address, k.labels]));
-    this.migratePins(all);
+    this.migratePins(listedNow);
     const shown = focused()?.agent;
     const now = Date.now();
     this.track(list, now);
+    const oldOf = (k) => { const m = machineOf(k); return m ? oldSince(this.remote, m, listedNow, layouts, now) : null; };
     // A kept sub-agent (one with a pane) is in agents() too: where a tree shows
     // it, it gets no row of its own, unless it's pinned.
     const byParent = new Map();
@@ -722,6 +772,9 @@ export default class Agents extends View {
       byParent.get(terminal.parent).push(terminal);
     }
     const trees = new Map(list.map(a => [a.address, this.tree(byParent, a.address)]));
+    // Workers on other machines that no agent's tree here shows get a section of their own.
+    const elsewhere = collapsed ? [] : unplacedWorkers(all, new Set(list.flatMap(a => [a.address, ...trees.get(a.address).map(s => s.t.address)])));
+    for (const k of elsewhere) trees.set(k.address, this.tree(byParent, k.address));
     const childrenOf = a => trees.get(a.address) ?? [];
     const workersOf = a => childrenOf(a).map(({ t }) => ({ ...t, status: workerStatus(t, this.listed) }));
     const nested = new Set(collapsed ? [] : list.flatMap(a => childrenOf(a).map(s => s.t.address)));
@@ -746,11 +799,16 @@ export default class Agents extends View {
 
     const withKids = (a, i) => {
       const subs = collapsed ? [] : childrenOf(a);
-      const work = collapsed ? [] : this.workRows(t, a, now);
+      const work = collapsed ? [] : this.workRows(t, a, now, [], oldOf(a));
       const r = row(a, i, subs, work.length > 0);
       if (this.folded.has(a.address)) return [r];
       // Its own background work first: it runs inside this agent, while sub-agents are terminals of their own.
-      return [r, ...work, ...subs.map((s) => this.subRow(t, s, shown, byPriority))];
+      return [r, ...work, ...subs.flatMap(subRows)];
+    };
+    // A sub-agent's row; one on another machine has its background work under it (a local one's is its lead's).
+    const subRows = (s) => {
+      const old = oldOf(s.t);
+      return [this.subRow(t, s, shown, byPriority, old), ...(machineOf(s.t) ? this.workRows(t, s.t, now, s.lines, old) : [])];
     };
 
     // Keep the summary visible while expanding or folding the descendant rows.
@@ -886,12 +944,12 @@ export default class Agents extends View {
           .child(div().min_w(0).max_w(full && more ? 120 : 200).truncate().text_color(on ? t.foreground : full && role ? t[role] ?? t.accent : idle ? t.muted : t.foreground).child(name))
           .when(full && Boolean(role), el => el.child(svg(`mods/dark-night-spaces/${role}.svg`).size(11).flex_none().text_color(t[role] ?? t.accent)))
           .when(full && Boolean(more), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${more}`))))
-        .when(Boolean(machine), el => el.child(machineTag(t, machine)))
+        .when(Boolean(machine), el => el.child(machineTag(t, machine, oldOf(a))))
         .when(Boolean(pr), el => el.child(prLink(t, a.address, pr)))
         .when(subs.length > 0 || hasWork, el => el.child(fold(a, subs)))
         .when(this.hovered === a.address, el => el.child(pin))
         .when(this.hovered !== a.address && Boolean(when), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - when))))
-        .child(this.status(t, a, byPriority && !isPinned));
+        .child(this.status(t, a, byPriority && !isPinned, oldOf(a)));
     };
 
     // Groups in list order: spaces (grouped) or priority sections. Agents of a
@@ -906,6 +964,7 @@ export default class Agents extends View {
       if (groups.at(-1)?.id === id) groups.at(-1).members.push(a);
       else groups.push({ id, label: byPriority ? SECTION[r] : a.space_name || "", status: byPriority ? SECTION_STATUS[r] : null, members: [a] });
     }
+    if (elsewhere.length) groups.push({ id: "elsewhere", label: ELSEWHERE_LABEL, status: null, members: elsewhere.sort((x, y) => (RANK[y.status] ?? 0) - (RANK[x.status] ?? 0)) });
 
     // A group's header; it folds the group. Folded, it says how many and the most urgent state.
     const header = (g) => {
@@ -967,6 +1026,7 @@ export default class Agents extends View {
     const teamRule = () => h_flex().id("team-profile-none").h(12).flex_none().items_center().pl(10).pr(8)
       .child(div().flex_1().h(1).bg(t.border ?? t.hover));
     const members = (g) => {
+      if (g.id === "elsewhere") return g.members.flatMap((k) => [{ t: k, lines: [] }, ...childrenOf(k)].flatMap(subRows));
       if (g.id !== "team" || !teamSections.headers) return g.members.flatMap(withKids);
       return teamSections.sections.flatMap((section, n) => section.name === null
         ? [teamRule(), ...section.rows.flatMap(withKids)]

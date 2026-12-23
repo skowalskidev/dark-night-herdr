@@ -47,7 +47,7 @@ checks the result. [AGENTS.md](AGENTS.md) has every step.
 | Quiet tabs | `mods/dark-night-agents.patch`, `mods/settle.js` | An agent tab with no activity for 3 days is put away once with Herdr's own `tab.settle` (still running; back when an agent needs you). One you bring back stays until something new happens in it |
 | Profile sections | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch`, `mods/profiles.js`, `mods/profile-ui.js` | With `profile=` labels or `profile_command` in `settings.json`, spaces and the Team's role agents sit under a quiet, foldable section per profile. See [Profile sections](#profile-sections) |
 | Remote tags | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch` | Spaces and agents on another machine get a blue cloud and the machine name |
-| Background work | `mods/dark-night-agents.patch`, `mods/background.js` | Under each local agent: its Claude Code background subagents and shells, its busiest processes and a PR link; a **Load** badge beside Agents. See [The Agents sidebar](#the-agents-sidebar) |
+| Background work | `mods/dark-night-agents.patch`, `mods/background.js`, `mods/remote.js` | Under each local agent, and under each worker on another machine: its Claude Code background subagents and shells and its busiest processes. Local agents also get a PR link; a **Load** badge sits beside Agents. See [The Agents sidebar](#the-agents-sidebar) |
 | Notifications | Herdr’s shipped `toast` mod and bundled sounds | Native notifications for agents, without custom filtering or replacement sound playback |
 
 The sidebar mods start from Herdr's shipped `spaces` and `agents` mods ([mod API](https://herdr.dev)).
@@ -163,6 +163,18 @@ Below the tasks, the agent's busiest processes with their CPU %. A worker whose 
 (`pr-123-ship`), has an open or merged PR shows **#N** in GitHub's colours and links to it (gh, each branch
 at most once per 5 min). The **Load** badge compares the 1-minute load average with the core count. The
 sidebar reads process names only, never their arguments.
+
+### Workers on other machines
+
+A worker on another machine (`hc run --on <machine>`) shows its state, its machine and the same background rows
+as a local agent, right under it. One whose lead isn't in the list gets a row in an **Other machines** section at
+the end.
+
+- Each machine is asked at most once per refresh (every 10 s, only while the window shows), in the background: the
+  local rows never wait for it. It reads process names, file times, session records and wait beacons, never arguments.
+- A machine that can't be reached keeps its last known rows, greyed and still, with **old 5m** beside its name.
+  They go when it answers again without those workers, and they aren't kept across a restart of Herdr.
+- There is no **Stop**, PR link or stale toast for work on another machine, and its load is not in the **Load** badge.
 
 ## What each preview shows
 
