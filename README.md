@@ -15,9 +15,10 @@ Herdr on pure black, built around one Orchestrator agent.
 With profiles set up, Team and Spaces each split into a section per profile (here Personal, Acme Labs and a
 folded Client with one agent waiting). Right-click a header to rename it.
 
-![The Orchestrator's background subagents and shells under it in the sidebar, beside the Load badge, and the message field's skill menu](preview-tasks.png)  
+![The Orchestrator's background subagents and shells under it in the sidebar, a worker on the machine cloud-box with its own background row, the Load badge and the message field's skill menu](preview-tasks.png)  
 Each agent's background subagents and shells sit under it, finished ones folded into one row, then its
-busiest processes. A stale shell shows **Stop**, a waiting one **queued** with its reason. The **Load** badge
+busiest processes. A stale shell shows **Stop**, a waiting one **queued** with its reason. A worker on another
+machine (here `atlas-tiles` on `cloud-box`) shows its own background work under it too. The **Load** badge
 beside Agents compares the load with the core count. In the message field, a slash then words in any order
 lists the matching skills.
 
@@ -191,7 +192,7 @@ part of the list has no row here, or a row's image is missing from this README.
 | file picker | `preview-attachments.png`, `preview.png` | none: the paperclip left of the field is always shown |
 | skills by words in any order | `preview-tasks.png` | stand-in skills under the stand-in home |
 | Send button | `preview.png` | none: always shown |
-| subagents | `preview-tasks.png` | `scripts/demo-tasks.sh` records and transcripts |
+| subagents | `preview-tasks.png` | `scripts/demo-tasks.sh` records and transcripts, one of them for a worker on the stand-in machine `cloud-box` |
 | shells | `preview-tasks.png` | `scripts/demo-tasks.sh` records and held output files |
 | busy processes | `preview-tasks.png` | `tile-render` spinning one core |
 | Stop and Undo | `preview-tasks.png` | a stale held shell output (Stop; Undo shows after a click) |
@@ -202,7 +203,7 @@ part of the list has no row here, or a row's image is missing from this README.
 | Team section | `preview.png` | Orchestrator tabs in profile spaces, Reviewer tabs in the repos they review, `role=` labels, Acme mid-handover (the labelled Codex Orchestrator in Team, the old one an ordinary row) |
 | Profile sections | `preview.png` | `scripts/demo-profile.sh` (Personal, Acme, Client), `scripts/demo-profile-edit.sh` (Acme renamed), `profile=` labels (a remote space), Client folded with its Reviewer waiting |
 | agent counts | `preview.png` | stand-in agents |
-| remote tags | `preview.png` | the stand-in machine `cloud-box` |
+| remote tags | `preview.png`, `preview-tasks.png` | the stand-in machine `cloud-box` (a space on it, and after the first shot a worker) |
 | no focus rings | `preview.png` | none |
 
 ## Palette
@@ -237,7 +238,8 @@ nothing of yours: a stand-in `gh` (`scripts/demo-gh.sh`) answers the PR lookups 
 Three profile spaces (Personal at the home folder, Acme renamed Acme Labs, Client folded with a waiting
 agent) hold the Orchestrator tabs, each Reviewer is a tab in the repo it reviews, Acme is mid-handover (a
 labelled Codex Orchestrator beside the old, unlabelled one) and a remote space is found by its `profile=` label. After the first shot the leads get
-their `hc run` children and the Orchestrator's stand-in starts `scripts/demo-tasks.sh` (stand-in background records with seeded session,
+their `hc run` children, the Orchestrator also one on the stand-in machine `cloud-box` (`sh -c` on this computer,
+so no other machine is contacted) with one background row, and the Orchestrator's stand-in starts `scripts/demo-tasks.sh` (stand-in background records with seeded session,
 transcript, output and wait-beacon files: working, stale with Stop, queued, finished, and one busy process)
 and the message field gets a skill query, then the rest of the message with `scripts/demo-images/` and
 `scripts/demo-files/`, from its own named pasteboard (never your clipboard). The stand-in home is cached in
