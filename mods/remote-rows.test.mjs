@@ -44,14 +44,14 @@ function answer(id) {
 }
 
 // far: what the call to the other machine returns (a promise, or a value).
-function fixture({ far = () => ({ code: 0, stdout: answer("t3") }) } = {}) {
+function fixture({ far = () => ({ code: 0, stdout: answer("t3") }), roles: given = [], width = 268, ps = "" } = {}) {
   const live = { terminals: [T1, FAR, LOCAL], machines: [{ name: null, layout: "ready" }, { name: "box", layout: "ready" }] };
   const asked = [], pending = [];
   const said = (stdout, code = 0) => Promise.resolve({ code, stdout, stderr: "" });
   const store = new Map();
   const names = {
     ...background, ...profiles, ...remote, ...roles, ...settle, ...sidebar,
-    followRoles: async () => {},
+    followRoles: async (_api, set) => set(given),
     View: class {}, div: () => element("div"), svg: (p) => element("svg", p), image: (p) => element("image", p),
     v_flex: () => element("v_flex"), h_flex: () => element("h_flex"),
     InputState: { new: () => ({ on() {}, value: () => "", focus() {}, blur() {} }) },
@@ -59,12 +59,12 @@ function fixture({ far = () => ({ code: 0, stdout: answer("t3") }) } = {}) {
     localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) },
     agents: () => [{ ...lead }], terminals: () => live.terminals, machines: () => live.machines, panes: () => [], spaces: () => [],
     focused: () => null, run() {}, theme, shared: () => undefined, setShared() {}, setAgentOrder() {}, openOverlay() {}, closeOverlay() {},
-    props: () => null, window: () => ({ visible: true }), layout: () => ({ id: "sidebar", size: { px: 268 } }),
+    props: () => null, window: () => ({ visible: true }), layout: () => ({ id: "sidebar", size: { px: width } }),
     watchFolder() {}, readTextFile: async () => null, home: () => "/h", appHome: () => "/h/app", checking: () => false, notify() {},
     hc: () => said(JSON.stringify({ pid: 10, records: { b1l: { state: "working", title: "Local tests" } } })),
     exec: (command, args, options) => {
       if (options?.on) { asked.push([options.on, ...args.slice(3)]); return Promise.resolve().then(far); }
-      return said(command === "ps" ? " 10 1 10 0.0 zsh\n 11 10 11 0.0 claude" : command === "id" ? "501" : "");
+      return said(command === "ps" ? ` 10 1 10 0.0 zsh\n 11 10 11 0.0 claude${ps}` : command === "id" ? "501" : "");
     },
   };
   const Agents = new Function(...Object.keys(names), `${source}\nreturn Agents;`)(...Object.values(names));
@@ -146,4 +146,47 @@ test("an unreachable machine keeps its last rows, marked old and still, and is n
   f.live.machines = [{ name: null, layout: "ready" }, { name: "box", layout: "ready" }];
   await f.scan();
   assert.equal(f.rows().has("sub-box/t3"), false, "back without that worker: it ended");
+});
+
+// A busy Orchestrator: a local and a remote worker, a background task and a process over one core.
+const ORCHESTRATOR = [{ role: "orchestrator", space: "Orchestrator" }];
+const BUSY = "\n 12 11 11 100.0 tile-render";
+async function busyLead({ remote = true, ...options } = {}) {
+  const f = fixture({ roles: ORCHESTRATOR, ps: BUSY, ...options });
+  lead.space_name = "Orchestrator";
+  if (!remote) f.live.terminals = [T1, LOCAL];
+  await f.turn(); await f.scan();
+  const row = f.rows().get("ag-t1");
+  lead.space_name = "Lead";
+  const all = walk(row);
+  return {
+    f, row, said: text(row),
+    name: all.find((n) => n.children.includes("Orchestrator")),
+    counts: all.find((n) => /total:/.test(call(n, "tooltip")?.[0] ?? "")),
+  };
+}
+
+test("a busy lead with a worker elsewhere keeps its name: CPU, split counts, then age give way", async () => {
+  const { name, counts, said } = await busyLead();
+  assert.ok(call(name, "min_w")[0] >= 70, `name may shrink to ${call(name, "min_w")[0]} px`);
+  assert.doesNotMatch(said, /%/);
+  assert.equal(text(counts), "2", "one total");
+  assert.equal(walk(counts).filter((n) => n.kind === "svg").length, 2, "marked as here and elsewhere");
+  assert.match(call(counts, "tooltip")[0], /^2 total: 1 local, 1 cloud\./);
+  assert.doesNotMatch(said, /<1m/);
+});
+
+test("a wide sidebar has room for all of it", async () => {
+  const { name, counts, said } = await busyLead({ width: 480 });
+  assert.equal(text(counts), "1 1");
+  assert.match(said, /100%/);
+  assert.match(said, /<1m/);
+  assert.ok(call(name, "min_w")[0] >= 70);
+});
+
+test("control: a busy local-only lead's row is left as it was", async () => {
+  const { name, said } = await busyLead({ remote: false });
+  assert.deepEqual(call(name, "min_w"), [0]);
+  assert.match(said, /100%/);
+  assert.match(said, /<1m/);
 });

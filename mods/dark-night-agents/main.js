@@ -66,16 +66,46 @@ function attentionBadge(t) {
     .font_bold().text_color(color).flex().items_center().justify_center().child(attentionGlyph);
 }
 
-function workerCounts(t, records) {
+// joined: a crowded row's one total for both, red while any needs attention.
+function workerCounts(t, records, joined = false) {
   const { local, cloud, needsAttention: waiting, total } = summarize(records);
-  return h_flex().flex_none().gap(4).items_center()
-    .tooltip(`${total} total: ${local} local, ${cloud} cloud. ${waiting} need attention, including descendants.`)
+  const counts = h_flex().flex_none().gap(4).items_center()
+    .tooltip(`${total} total: ${local} local, ${cloud} cloud. ${waiting} need attention, including descendants.`);
+  if (joined) return counts.child(h_flex().gap(1).items_center().text_color(waiting > 0 ? statusColor(t, "blocked") : t.dim)
+    .child(svg("mods/workspace-chrome/monitor.svg").size(11).flex_none())
+    .child(svg("mods/dark-night-spaces/cloud.svg").size(11).flex_none())
+    .child(div().ml(1).child(String(total))));
+  return counts
     .when(local > 0, el => el.child(h_flex().gap(2).items_center()
       .child(svg("mods/workspace-chrome/monitor.svg").size(11).flex_none()).child(String(local))))
     .when(cloud > 0, el => el.child(h_flex().gap(2).items_center().text_color(t.remote ?? t.accent)
       .child(svg("mods/dark-night-spaces/cloud.svg").size(11).flex_none()).child(String(cloud))))
     .when(waiting > 0, el => el.child(h_flex().gap(2).items_center().text_color(statusColor(t, "blocked"))
       .child(attentionBadge(t)).child(String(waiting))));
+}
+// A row with work on another machine can hold too much for its name. The host can't measure text, so widths are
+// estimates in px at the sidebar's sizes. The name keeps room for 12 characters ("Orchestrator"); for that the row
+// gives up, in order, the CPU figure, then the separate local and other-machine counts (one total), then the age.
+const CHAR_PX = 7, DIGIT_PX = 6.5, TAG_CHAR_PX = 5.8;
+const ROW_PX = 83;   // the row's padding, icon, status mark and their gaps
+const NAME_CHARS = 12;
+const CROWDED = [{}, { noCpu: true }, { noCpu: true, joined: true }, { noCpu: true, joined: true, noAge: true }];
+// row: { width (sidebar), name, badge (px beside the name), extras (px of each other item), age, hovered,
+// fold: { records, items, cpu } or null } → what to give up, and the name's minimum width.
+function fitRow({ width, name, badge, extras, age, hovered, fold }) {
+  const count = (n, icon = 11) => (n > 0 ? icon + 2 + String(n).length * DIGIT_PX : 0);
+  const sum = (parts, gap) => parts.filter(Boolean).reduce((all, p) => all + p + gap, 0);
+  const c = fold ? summarize(fold.records) : null;
+  const foldPx = (step) => (fold ? 6 + 11 + 3   // padding, chevron, gap
+    + (step.joined ? count(c.total, 23) : sum([count(c.local), count(c.cloud), count(c.needsAttention, 14)], 4))
+    + 3 + sum([count(fold.items), !step.noCpu && fold.cpu >= 100 ? (String(fold.cpu).length + 1) * DIGIT_PX : 0], 4) : 0);
+  const room = (step, last) => width - ROW_PX - sum([foldPx(step), ...extras, last], 9);
+  const agePx = age.length * DIGIT_PX;
+  const need = Math.min(name.length, NAME_CHARS) * CHAR_PX;
+  const steps = CROWDED.map((s) => ({ ...s, gave: s !== CROWDED[0] }));
+  const step = steps.find((s) => room(s, s.noAge ? 0 : agePx) >= need + badge) ?? steps.at(-1);
+  // The pin takes the age's place under the pointer: the name gives way to it for that moment.
+  return { ...step, nameMin: Math.max(0, Math.min(need, room(step, hovered ? 17 : step.noAge ? 0 : agePx) - badge)) };
 }
 // old: since when the row is only the machine's last known state (ms), else null.
 const machineTag = (t, machine, old = null) => h_flex().flex_none().gap(3).items_center().text_size(10).text_color(old === null ? t.remote ?? t.accent : t.dim)
@@ -812,7 +842,7 @@ export default class Agents extends View {
     };
 
     // Keep the summary visible while expanding or folding the descendant rows.
-    const fold = (a, subs) => {
+    const fold = (a, subs, fit) => {
       const sts = subs.map((s) => workerStatus(s.t, this.listed));
       const top = sts.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
       const open = !this.folded.has(a.address);
@@ -834,17 +864,17 @@ export default class Agents extends View {
           cx.notify();
         })
         .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none())
-        .when(subs.length > 0, (el) => el.child(workerCounts(t, workersOf(a))))
-        .child(workCounts(a));
+        .when(subs.length > 0, (el) => el.child(workerCounts(t, workersOf(a), fit?.joined)))
+        .child(workCounts(a, fit?.noCpu));
     };
     // Background subagents and shells (amber-red when any is stale), then the tree's CPU when busy.
-    const workCounts = (a) => {
+    const workCounts = (a, noCpu = false) => {
       const c = this.workCount(a);
       return h_flex().flex_none().gap(4).items_center()
         .tooltip(`${c.items} background task${c.items === 1 ? "" : "s"} running${c.queued ? `, ${c.queued} queued` : ""}${c.stale ? `, ${c.stale} with no heartbeat or progress for 30 min` : ""}. This agent's processes use ${c.cpu}% CPU.`)
         .when(c.items > 0, (el) => el.child(h_flex().gap(2).items_center().text_color(c.stale ? statusColor(t, "blocked") : t.dim)
           .child(svg("mods/workspace-chrome/layers.svg").size(11).flex_none()).child(String(c.items))))
-        .when(c.cpu >= 100, (el) => el.child(div().text_color(statusColor(t, "blocked")).child(`${c.cpu}%`)));
+        .when(c.cpu >= 100 && !noCpu, (el) => el.child(div().text_color(statusColor(t, "blocked")).child(`${c.cpu}%`)));
     };
 
     // A row reads "space \u00b7 detail": the detail is a tab someone named or the
@@ -854,6 +884,7 @@ export default class Agents extends View {
     const allPanes = panes();
     const leads = leadPanes(allPanes);
     const paneOf = new Map(allPanes.map((p) => [p.pane, p]));
+    const sidebarPx = find(layout(), "sidebar")?.size?.px ?? 268;
     const tabs = new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
     const labels = new Map(list.map(a => {
       const tab = tabs.get(a.tab);
@@ -918,6 +949,19 @@ export default class Agents extends View {
       const full = byPriority || isPinned || Boolean(role);
       // A role agent shows its role ("Orchestrator").
       const name = roleSpec ? roleSpec.space : full ? a.space_name || label(a) : more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
+      // Work on another machine, its own or its workers': local-only rows are never refitted.
+      const old = oldOf(a);
+      const age = Boolean(when) ? duration(now - when) : "";
+      const fit = machine || subs.some((s) => machineOf(s.t)) ? fitRow({
+        width: sidebarPx, name, age, hovered: this.hovered === a.address,
+        badge: full && role ? 16 : 0,
+        extras: [
+          machine ? 14 + (old === null ? machine : `${machine} \u00b7 old ${duration(now - old)}`).length * TAG_CHAR_PX : 0,
+          pr ? 8 + String(pr.number).length * CHAR_PX : 0,
+          needsAttention(a.status) && !(byPriority && !isPinned) ? 43 : 0,   // the "Needs you" pill, wider than a mark
+        ],
+        fold: subs.length > 0 || hasWork ? { records: workersOf(a), ...this.workCount(a) } : null,
+      }) : null;
       return h_flex()
         .id(`ag-${a.address}`)
         .px(8)
@@ -941,15 +985,15 @@ export default class Agents extends View {
             cx.notify();
           })).child(pic)))
         .child(h_flex().flex_1().min_w(0).gap(5).items_center()
-          .child(div().min_w(0).max_w(full && more ? 120 : 200).truncate().text_color(on ? t.foreground : full && role ? t[role] ?? t.accent : idle ? t.muted : t.foreground).child(name))
+          .child(div().min_w(fit?.nameMin ?? 0).max_w(full && more ? 120 : 200).truncate().text_color(on ? t.foreground : full && role ? t[role] ?? t.accent : idle ? t.muted : t.foreground).child(name))
           .when(full && Boolean(role), el => el.child(svg(`mods/dark-night-spaces/${role}.svg`).size(11).flex_none().text_color(t[role] ?? t.accent)))
-          .when(full && Boolean(more), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${more}`))))
-        .when(Boolean(machine), el => el.child(machineTag(t, machine, oldOf(a))))
+          .when(full && Boolean(more) && !fit?.gave, el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${more}`))))
+        .when(Boolean(machine), el => el.child(machineTag(t, machine, old)))
         .when(Boolean(pr), el => el.child(prLink(t, a.address, pr)))
-        .when(subs.length > 0 || hasWork, el => el.child(fold(a, subs)))
+        .when(subs.length > 0 || hasWork, el => el.child(fold(a, subs, fit)))
         .when(this.hovered === a.address, el => el.child(pin))
-        .when(this.hovered !== a.address && Boolean(when), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - when))))
-        .child(this.status(t, a, byPriority && !isPinned, oldOf(a)));
+        .when(this.hovered !== a.address && Boolean(age) && !fit?.noAge, el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(age)))
+        .child(this.status(t, a, byPriority && !isPinned, old));
     };
 
     // Groups in list order: spaces (grouped) or priority sections. Agents of a

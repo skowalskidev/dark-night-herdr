@@ -178,6 +178,9 @@ the end.
 - A machine that can't be reached keeps its last known rows, greyed and still, with **old 5m** beside its name.
   They go when it answers again without those workers, and they aren't kept across a restart of Herdr.
 - There is no **Stop**, PR link or stale toast for work on another machine, and its load is not in the **Load** badge.
+- A row that involves another machine keeps its name readable. When it gets crowded it drops the CPU %, then shows
+  one total for local and other-machine workers (the split is in the tooltip), then drops the age. Rows with only
+  local work don't change.
 
 ## What each preview shows
 

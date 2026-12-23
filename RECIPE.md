@@ -83,7 +83,9 @@ pastels (rose `#dc8c95`, sage `#a6bd91`, sand `#d8be87`, steel `#96b2d7`, lilac 
   names in `remote`. Runs `git` and `hc machine ls` (as the shipped mod does).
 - **`mods/dark-night-agents/`**, `mod.clone` of `agents`: the Team section first in the order handed to
   `setAgentOrder`, role colour and icon on Team rows and role space headers, the cloud and machine tag on
-  every remote row (sub-agents too). Expanded and folded parent rows split their live descendants by local monitor and cloud. Section counts keep their existing membership. Both also show a blocked-worker count including descendants, with overlapping addresses counted once.
+  every remote row (sub-agents too). Expanded and folded parent rows split their live descendants by local monitor and cloud. A row that involves another
+  machine keeps room for 12 characters of its name: when crowded it drops the CPU %, then shows one total beside
+  both marks, then drops the age. Section counts keep their existing membership. Both also show a blocked-worker count including descendants, with overlapping addresses counted once.
   Workers on other machines get their background rows too (`remote.js`): one `exec` with `on` per machine per 10 s
   scan, never awaited by the local one; a lost machine keeps its last rows, marked old.
 - **`roles.js`**, one copy in each mod folder: finds the roles file (`settings.json` `agent_roles`, `~/`
