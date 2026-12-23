@@ -47,7 +47,8 @@ If they work for several companies or clients, the Spaces list and Team can grou
 [Profile sections](README.md#profile-sections). Add `profile_command` only when they ask for it.
 
 The sidebar also shows each local agent's background subagents, shells and busiest processes (names only)
-under it, and a machine load badge beside Agents ([README](README.md#the-agents-sidebar)).
+under it, and a machine load badge beside Agents ([README](README.md#the-agents-sidebar)). Workers on other machines get
+the same rows ([README](README.md#workers-on-other-machines)); that needs `hc` on the machine, nothing else.
 
 ## 5. Verify
 

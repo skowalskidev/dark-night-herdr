@@ -48,6 +48,11 @@ DO update this file in the same change whenever Simon asks for a change to how H
 - Profiles never depend on a space's name: a `profile=` label, else `profile_command` on this computer, else none. A missing or broken label, command or setting must leave today's sidebar (`mods/profiles.js` and its tests). Rename passes the name and label to `profile_edit_command` as `$1 $2` only. No profile colours, by Simon's call.
 
 - Stop signals only a stale shell task's own process group, led by a direct child of the agent's `claude`, and re-checks it right before the signal (`stopGroup`, `groupStillOwned` in `mods/background.js`). Keep both and their tests.
+- Workers on other machines: one call per machine per scan, never awaited by the local scan (`scanRemote`,
+  `mods/remote.js` and its tests). A remote pid must never reach `stopGroup`: `parseRemote` drops the holders and the
+  claude pid, so nothing remote offers Stop. A machine that can't be reached keeps its last rows, marked old.
+- A row that involves another machine keeps its name (`fitRow` in `mods/dark-night-agents/main.js` and its tests in
+  `mods/remote-rows.test.mjs`): CPU gives way first, then the split counts, then the age. Local-only rows never refit.
 - PR links ask `gh` at most once per branch per 5 min, a few per scan, one call at a time (`prLookupsDue`). Never poll per render.
 
 ## Message field guards

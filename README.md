@@ -15,9 +15,10 @@ Herdr on pure black, built around one Orchestrator agent.
 With profiles set up, Team and Spaces each split into a section per profile (here Personal, Acme Labs and a
 folded Client with one agent waiting). Right-click a header to rename it.
 
-![The Orchestrator's background subagents and shells under it in the sidebar, beside the Load badge, and the message field's skill menu](preview-tasks.png)  
+![The Orchestrator's background subagents and shells under it in the sidebar, a worker on the machine cloud-box with its own background row, the Load badge and the message field's skill menu](preview-tasks.png)  
 Each agent's background subagents and shells sit under it, finished ones folded into one row, then its
-busiest processes. A stale shell shows **Stop**, a waiting one **queued** with its reason. The **Load** badge
+busiest processes. A stale shell shows **Stop**, a waiting one **queued** with its reason. A worker on another
+machine (here `atlas-tiles` on `cloud-box`) shows its own background work under it too. The **Load** badge
 beside Agents compares the load with the core count. In the message field, a slash then words in any order
 lists the matching skills.
 
@@ -47,7 +48,7 @@ checks the result. [AGENTS.md](AGENTS.md) has every step.
 | Quiet tabs | `mods/dark-night-agents.patch`, `mods/settle.js` | An agent tab with no activity for 3 days is put away once with Herdr's own `tab.settle` (still running; back when an agent needs you). One you bring back stays until something new happens in it |
 | Profile sections | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch`, `mods/profiles.js`, `mods/profile-ui.js` | With `profile=` labels or `profile_command` in `settings.json`, spaces and the Team's role agents sit under a quiet, foldable section per profile. See [Profile sections](#profile-sections) |
 | Remote tags | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch` | Spaces and agents on another machine get a blue cloud and the machine name |
-| Background work | `mods/dark-night-agents.patch`, `mods/background.js` | Under each local agent: its Claude Code background subagents and shells, its busiest processes and a PR link; a **Load** badge beside Agents. See [The Agents sidebar](#the-agents-sidebar) |
+| Background work | `mods/dark-night-agents.patch`, `mods/background.js`, `mods/remote.js` | Under each local agent, and under each worker on another machine: its Claude Code background subagents and shells and its busiest processes. Local agents also get a PR link; a **Load** badge sits beside Agents. See [The Agents sidebar](#the-agents-sidebar) |
 | Notifications | Herdr’s shipped `toast` mod and bundled sounds | Native notifications for agents, without custom filtering or replacement sound playback |
 
 The sidebar mods start from Herdr's shipped `spaces` and `agents` mods ([mod API](https://herdr.dev)).
@@ -166,6 +167,21 @@ Below the tasks, the agent's busiest processes with their CPU %. A worker whose 
 at most once per 5 min). The **Load** badge compares the 1-minute load average with the core count. The
 sidebar reads process names only, never their arguments.
 
+### Workers on other machines
+
+A worker on another machine (`hc run --on <machine>`) shows its state, its machine and the same background rows
+as a local agent, right under it. One whose lead isn't in the list gets a row in an **Other machines** section at
+the end.
+
+- Each machine is asked at most once per refresh (every 10 s, only while the window shows), in the background: the
+  local rows never wait for it. It reads process names, file times, session records and wait beacons, never arguments.
+- A machine that can't be reached keeps its last known rows, greyed and still, with **old 5m** beside its name.
+  They go when it answers again without those workers, and they aren't kept across a restart of Herdr.
+- There is no **Stop**, PR link or stale toast for work on another machine, and its load is not in the **Load** badge.
+- A row that involves another machine keeps its name readable. When it gets crowded it drops the CPU %, then shows
+  one total for local and other-machine workers (the split is in the tooltip), then drops the age. Rows with only
+  local work don't change.
+
 ## What each preview shows
 
 Each phrase of the feature list above and the preview that shows it. `scripts/features.py --check` fails when a
@@ -179,7 +195,7 @@ part of the list has no row here, or a row's image is missing from this README.
 | file picker | `preview-attachments.png`, `preview.png` | none: the paperclip left of the field is always shown |
 | skills by words in any order | `preview-tasks.png` | stand-in skills under the stand-in home |
 | Send button | `preview.png` | none: always shown |
-| subagents | `preview-tasks.png` | `scripts/demo-tasks.sh` records and transcripts |
+| subagents | `preview-tasks.png` | `scripts/demo-tasks.sh` records and transcripts, one of them for a worker on the stand-in machine `cloud-box` |
 | shells | `preview-tasks.png` | `scripts/demo-tasks.sh` records and held output files |
 | busy processes | `preview-tasks.png` | `tile-render` spinning one core |
 | Stop and Undo | `preview-tasks.png` | a stale held shell output (Stop; Undo shows after a click) |
@@ -190,7 +206,7 @@ part of the list has no row here, or a row's image is missing from this README.
 | Team section | `preview.png` | Orchestrator tabs in profile spaces, Reviewer tabs in the repos they review, `role=` labels, Acme mid-handover (the labelled Codex Orchestrator in Team, the old one an ordinary row) |
 | Profile sections | `preview.png` | `scripts/demo-profile.sh` (Personal, Acme, Client), `scripts/demo-profile-edit.sh` (Acme renamed), `profile=` labels (a remote space), Client folded with its Reviewer waiting |
 | agent counts | `preview.png` | stand-in agents |
-| remote tags | `preview.png` | the stand-in machine `cloud-box` |
+| remote tags | `preview.png`, `preview-tasks.png` | the stand-in machine `cloud-box` (a space on it, and after the first shot a worker) |
 | no focus rings | `preview.png` | none |
 
 ## Palette
@@ -225,7 +241,8 @@ nothing of yours: a stand-in `gh` (`scripts/demo-gh.sh`) answers the PR lookups 
 Three profile spaces (Personal at the home folder, Acme renamed Acme Labs, Client folded with a waiting
 agent) hold the Orchestrator tabs, each Reviewer is a tab in the repo it reviews, Acme is mid-handover (a
 labelled Codex Orchestrator beside the old, unlabelled one) and a remote space is found by its `profile=` label. After the first shot the leads get
-their `hc run` children and the Orchestrator's stand-in starts `scripts/demo-tasks.sh` (stand-in background records with seeded session,
+their `hc run` children, the Orchestrator also one on the stand-in machine `cloud-box` (`sh -c` on this computer,
+so no other machine is contacted) with one background row, and the Orchestrator's stand-in starts `scripts/demo-tasks.sh` (stand-in background records with seeded session,
 transcript, output and wait-beacon files: working, stale with Stop, queued, finished, and one busy process)
 and the message field gets a skill query, then the rest of the message with `scripts/demo-images/` and
 `scripts/demo-files/`, from its own named pasteboard (never your clipboard). The stand-in home is cached in
