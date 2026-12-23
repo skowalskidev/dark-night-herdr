@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # A stand-in coding agent for the workspace preview: reports its status to Herdr (OSC 7501) and shows a
-# short, neutral session. Usage: scripts/demo-agent.sh <working|idle|done|blocked> [transcript] [title] [tasks home]
+# short, neutral session. Usage: scripts/demo-agent.sh <working|idle|done|blocked> [transcript] [title] [tasks home] [work]
 # Run it as `claude` (workspace.sh links that name to bash) so Herdr shows the Claude icon, or as `codex` for
 # the Codex icon; the title is what an agent names its tab. With a tasks home it writes its Claude Code session file
 # (~/.claude/sessions/<its pid>.json: this process is the `claude` the Agents sidebar finds under the pane's
 # shell) and starts scripts/demo-tasks.sh as its child, in a process group of its own as Claude Code starts
-# its shells, so the sidebar can offer Stop for that child's stale shell.
+# its shells, so the sidebar can offer Stop for that child's stale shell. [work] goes to demo-tasks.sh.
 # With transcript it draws nothing until a key arrives (workspace.sh sends one once the pane's size has
 # settled), then draws at the terminal's current width and again on every resize, like a real agent.
 state="${1:-idle}"; e=$'\e'; r="$e[0m"; d="$e[90m"
@@ -20,7 +20,7 @@ if [ -n "${4:-}" ]; then
   printf '{"sessionId":"demo-session","cwd":"%s"}\n' "$PWD" > "$HOME/.claude/sessions/$$.json"
   # The waiting process is plain bash, so the sidebar still finds this one as the only `claude`.
   /bin/bash -c 'while [ ! -e "$1/.start-tasks" ]; do sleep 0.5; done
-exec perl -e "setpgrp(0, 0); exec @ARGV" /bin/bash "$2" "$1/bin/tile-render"' start-tasks "$4" "$(dirname "$0")/demo-tasks.sh" &
+exec perl -e "setpgrp(0, 0); exec @ARGV" /bin/bash "$2" "$1/bin/tile-render" "$3"' start-tasks "$4" "$(dirname "$0")/demo-tasks.sh" "${5:-}" &
 fi
 [ "${2:-}" = transcript ] || exec sleep 3600
 

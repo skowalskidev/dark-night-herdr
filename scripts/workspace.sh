@@ -6,12 +6,13 @@
 #                            folded profile counting the agent that waits on you (the layout's screenshot,
 #                            shown on herdr.dev/layouts)
 #   preview-tasks.png        the Orchestrator's background subagents, shells and busy process beside the Load
-#                            badge, and the message field's skill menu for two words in any order
+#                            badge, a worker on the stand-in machine with its own background row, and the
+#                            message field's skill menu for two words in any order
 #   preview-attachments.png  two pasted images as thumbnails and two pasted files as chips
 # One window, seeded once; each shot only changes what it shows (the stand-in background work starts after
-# the first shot with the leads' hc-run children, the message is pasted in two steps). The window has its own folder and hc session (none of
-# your spaces exist in it) and gets the look from this repo through scripts/install.sh, so each run is also a
-# fresh-install test. Stubs stand in for everything, never your data: a stand-in home with neutral repos and
+# the first shot with the leads' hc-run children and the worker on the stand-in machine, the message is pasted in
+# two steps). The window has its own folder and hc session (none of your spaces exist in it) and gets the look
+# from this repo through scripts/install.sh, so each run is also a fresh-install test. Stubs stand in for everything, never your data: a stand-in home with neutral repos and
 # worktrees, stand-in agents (scripts/demo-agent.sh, run as `claude` so they get the Claude icon), a stand-in
 # `gh` (scripts/demo-gh.sh, open and merged PRs), a stand-in remote machine reached with `sh -c`, and the
 # profile commands (scripts/demo-profile.sh, scripts/demo-profile-edit.sh, which renames Acme to Acme Labs).
@@ -54,6 +55,7 @@ seeds="$(cd -P /tmp && pwd)/dns"   # short: hc keeps its socket under the stand-
 seed="$seeds/$key"
 fake="$seed/h"
 export HERDR_APP_HOME="$home" HC_SESSION="dnw$$" HOME="$fake" PATH="$fake/bin:$PATH"
+unset HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE HC_SOCKET   # run from a Herdr pane, hc still talks only to this run
 remote="dnwr$$" app_pid="" board="dnw-paste-$$"
 repo="$fake/dev/night-owl" trees="$fake/.herdr/worktrees/night-owl"
 acme_hq="$fake/work/acme" acme="$fake/work/acme/star-atlas" client_hq="$fake/work/client" client="$fake/work/client/sky-almanac"
@@ -253,9 +255,14 @@ shoot preview.png 1500 nothing
 # for the worktree agents' PR links. The Orchestrator's stand-in runs scripts/demo-tasks.sh.
 child "$term" chart-export working
 child "$(term_of Client Orchestrator)" almanac-tables working
+# And one on the stand-in machine (`sh -c` on this computer), with its own background row. hc takes a parent on
+# another machine only from the calling terminal, so name the Orchestrator's as that.
+far="$(HC_TERMINAL_ID="$term" hc run --bg --json --on cloud-box --name atlas-tiles --cwd "$fake/dev/weather-station" \
+  "$claude" "$agent" working "" "" "$fake" remote | python3 -c 'import json,sys; print(json.load(sys.stdin)["address"])')"
 # Every record reported, then one more sidebar scan (every 10 s) so their rows show.
 touch "$fake/.start-tasks"
-records() { hc get "$term" --json | python3 -c 'import json,sys; sys.exit(0 if len(json.load(sys.stdin).get("records") or {}) >= 7 else 1)'; }
+reported() { hc get "$1" --json | python3 -c 'import json,sys; sys.exit(0 if len(json.load(sys.stdin).get("records") or {}) >= int(sys.argv[1]) else 1)' "$2"; }
+records() { reported "$term" 7 && reported "$far" 1; }
 for _ in $(seq 1 60); do records && break; sleep 0.5; done
 records || { echo "workspace: the stand-in background work did not report in 30 s" >&2; exit 1; }
 sleep 12

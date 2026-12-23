@@ -7,7 +7,8 @@
 #   a held output file 45 min old          a stale shell; its holder is in this group, so Stop shows
 #   ~/.local/state/herdr/waits/<pid>.json  a wait beacon, so one shell shows as queued with its reason
 # It also spins one core as `tile-render` so the busy-process row shows. macOS bash 3.2.
-# Usage: demo-tasks.sh <bash linked as tile-render>
+# With `remote` (the worker on the stand-in machine) it reports one subagent with its transcript and stops there.
+# Usage: demo-tasks.sh <bash linked as tile-render> [remote]
 set -euo pipefail
 e=$'\e'
 record() { printf '%s]7501;id=%s:state=%s:title=%s\a' "$e" "$1" "$2" "$(printf %s "$3" | base64)"; }
@@ -16,6 +17,11 @@ project="$(printf %s "$cwd" | sed 's/[^A-Za-z0-9]/-/g')"   # Claude Code's folde
 transcripts="$HOME/.claude/projects/$project/$session/subagents"
 outputs="/private/tmp/claude-$(id -u)/$project/$session/tasks"
 waits="$HOME/.local/state/herdr/waits"
+if [ "${2:-}" = remote ]; then
+  mkdir -p "$transcripts" && : > "$transcripts/agent-a3atlas.jsonl"
+  record a3atlas working "Stitch sky tiles"
+  exit 0
+fi
 mkdir -p "$transcripts" "$outputs" "$waits"
 ago() { touch -t "$(date -v-"$2"M +%Y%m%d%H%M.%S)" "$1"; }   # last changed (and born) minutes ago
 pids="" held=""
