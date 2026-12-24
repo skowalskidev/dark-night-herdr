@@ -256,11 +256,12 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
                 break
         self.assertFalse(self.calls())
         self.assertEqual(self.call("send", data=dict(session="t1", target="t1", text="-draft\nnext",
-                                                     attachments=[item])), {"sent":True})
+                                                     delivery="fixture-history", attachments=[item])), {"sent":True})
         self.assertEqual(self.calls()[-1], ["send","--json","--","t1","-draft\nnext\n" + str(path)])
         entry, = self.call("history","--session","t1")["history"]
         self.assertEqual(entry["attachments"], [item])
         self.assertEqual(entry["text"], "-draft\nnext")
+        self.assertEqual(entry["delivery"], "fixture-history")  # the field drops the draft it kept once this shows
         self.assertEqual(self.call("history","--session","t2"), {"history":[]})
         self.assertEqual(stat.S_IMODE((self.home/".local/state/dark-night-herdr/input/t1/history.json").stat().st_mode),0o600)
 

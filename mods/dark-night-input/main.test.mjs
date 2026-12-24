@@ -12,11 +12,16 @@ const code = fs.readFileSync(new URL("main.js", import.meta.url), "utf8")
   .replace("export default class ", "class ");
 const wait = () => new Promise(resolve => setImmediate(resolve));
 
+function store(initial = {}) {
+  const data = { ...initial };
+  return { data, getItem: key => data[key] ?? null, setItem: (key, value) => { data[key] = String(value); } };
+}
+
 function fixture(command = null, extra = {}) {
   let expected = "t1", text = "", range = { start: 0, end: 0 };
   const tasks = [], sends = [], callbacks = {}, commands = [], bindings = [], grow = [];
   const context = vm.createContext({ View: class {}, inputOutline, sendButtonStyle, settings: () => ({ font_size: 13, zoom: 1, terminal_line_height: 1.2 }), VirtualListScrollHandle: { new: () => ({ scroll_to_item() {} }) }, sourceAgent, createDelivery, recoveryDraft, createSkillIndex,
-    checking: () => command === null,
+    checking: () => command === null, localStorage: store(),
     nextCommand: () => { if (command) { const value = command; command = ""; return Promise.resolve(value); } return new Promise(() => {}); },
     run: (...args) => commands.push(args), props: () => ({ root: "/fixture" }),
     agents: () => [{ space: expected, tab: expected, address: expected }],
@@ -60,6 +65,56 @@ test("only explicit submissions send; an ack preserves later typing and queued e
   assert.equal(f.value(), "other terminal");
   f.changeTarget("t1");
   assert.equal(f.value(), "three");
+});
+
+test("unsent text, attachments and other terminals' drafts are there again after a reload", async () => {
+  const localStorage = store(), file = { path: "/a.png", name: "a.png" };
+  const before = fixture("", { localStorage });
+  before.type("half a sentence");
+  before.app.session("t1").draft.attachments.push(file);
+  before.changeTarget("t2");
+  before.type("for the second terminal");
+  before.app.poll();
+  const after = fixture("", { localStorage });
+  assert.equal(after.value(), "half a sentence");
+  assert.deepEqual(JSON.parse(JSON.stringify(after.app.session("t1").draft.attachments)), [file]);
+  after.changeTarget("t2");
+  assert.equal(after.value(), "for the second terminal");
+  assert.equal(after.sends.length, 0);
+  after.type("");
+  after.app.poll();
+  assert.deepEqual(Object.keys(JSON.parse(localStorage.data.drafts)), ["t1"]);
+});
+
+test("a reload during a send: what the history holds is gone, the rest returns as text and is never sent again", async () => {
+  const localStorage = store();
+  const before = fixture("", { localStorage });
+  before.type("arrived"); before.app.submit();
+  before.type("still waiting"); before.app.submit();
+  before.type("typed after");
+  before.app.poll();
+  const arrived = JSON.parse(localStorage.data.drafts).t1.sending[0].delivery;
+  const after = fixture("", { localStorage });
+  after.app.request = async action => action === "history" ? { history: [{ target: "t1", text: "arrived", attachments: [], delivery: arrived }] } : {};
+  await wait();
+  assert.equal(after.value(), "still waiting\ntyped after");
+  assert.match(after.app.session("t1").message, /Check the terminal/);
+  assert.equal(after.sends.length, 0);
+  after.app.poll();
+  assert.deepEqual(JSON.parse(localStorage.data.drafts).t1.sending, []);
+});
+
+test("a damaged store starts empty, and recalled history never replaces the kept draft", async () => {
+  assert.equal(fixture("", { localStorage: store({ drafts: "{broken" }) }).value(), "");
+  assert.equal(fixture("", { localStorage: store({ drafts: '{"t1":{"text":5}}' }) }).value(), "");
+  const localStorage = store(), f = fixture("", { localStorage });
+  await wait();
+  f.app.session("t1").history.push({ target: "t1", text: "old", attachments: [] });
+  f.type("mine");
+  f.app.browse(-1);
+  f.app.poll();
+  assert.equal(f.value(), "old");
+  assert.equal(JSON.parse(localStorage.data.drafts).t1.text, "mine");
 });
 
 test("a failed delivery restores failed, queued and edited drafts without retries", async () => {

@@ -765,7 +765,8 @@ def submit_entry(base, target, session, draft, items, folder):
         with (base / "history.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             entries = load_history(base)
-            entries.append(dict(target=target, text=draft, attachments=attachments))
+            entries.append(dict(target=target, text=draft, attachments=attachments,
+                                delivery=folder.name.removeprefix("delivery-")))
             with tempfile.NamedTemporaryFile(mode="w", dir=base, delete=False) as f:
                 json.dump(entries[-100:], f)
                 f.flush()
