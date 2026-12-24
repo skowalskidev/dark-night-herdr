@@ -5,7 +5,8 @@ that pulls repos, for example); it starts nothing that stays.
 Installs only when origin/main moved past what was installed last, from a clean main checkout, while nobody has touched
 the keyboard or mouse for a few seconds. Backs up first, installs without switching the layout, then runs install.sh --check and reads
 `herdr-app status`. If either fails, the backup goes back and that commit is not tried again. Unsent text stays in
-the message field across the reload. Exit 0: up to date, installed or waiting; exit 1: failed and restored."""
+the message field across the reload. Exit 0: this main is live; 75: not now, ask again
+later; 1: failed and restored."""
 import fcntl
 import json
 import os
@@ -87,20 +88,20 @@ def restore(folder):
 def update():
     head, main = git("rev-parse", "HEAD"), git("rev-parse", "--verify", "origin/main")
     if git("branch", "--show-current") != "main" or not head or head != main or git("status", "--porcelain", "-uno"):
-        return "waiting: this checkout is not a clean, current main", 0
+        return "waiting: this checkout is not a clean, current main", 75
     marks = {name: (STATE / name).read_text().strip() if (STATE / name).exists() else "" for name in ("installed", "failed")}
     if head in marks.values():
-        return "current" if head == marks["installed"] else "waiting: this commit failed before, a newer one is tried", 0
+        return ("current", 0) if head == marks["installed"] else ("waiting: this commit failed before, a newer one is tried", 75)
     before = errors()
     if before is None:
-        return "waiting: no Herdr window answers", 0
+        return "waiting: no Herdr window answers", 75
     if installer("--check").returncode == 0:
         (STATE / "installed").write_text(head)
         return "current", 0
     end = time.monotonic() + PATIENCE
     while idle() < QUIET:
         if time.monotonic() > end:
-            return "waiting: the computer is in use, next pass tries again", 0
+            return "waiting: the computer is in use, next pass tries again", 75
         time.sleep(2)
     folder = back_up(head)
     done = installer("--no-select")
@@ -123,7 +124,7 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             print("waiting: another update runs")
-            return 0
+            return 75
         said, code = update()
         with (STATE / "log.jsonl").open("a") as log:
             log.write(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "said": said, "code": code}) + "\n")

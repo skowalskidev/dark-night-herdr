@@ -73,10 +73,10 @@ class UpdateLive(unittest.TestCase):
 
     def test_it_waits_while_someone_types_and_when_no_window_answers(self):
         self.idle.write_text("1000000000")
-        self.assertEqual(self.update(), (0, "waiting: the computer is in use, next pass tries again"))
+        self.assertEqual(self.update(), (75, "waiting: the computer is in use, next pass tries again"))
         self.idle.write_text("60000000000")
         self.errors.unlink()
-        self.assertEqual(self.update(), (0, "waiting: no Herdr window answers"))
+        self.assertEqual(self.update(), (75, "waiting: no Herdr window answers"))
         self.assertEqual(self.live.read_text(), "old")
 
     def test_only_a_clean_current_main_is_installed(self):
@@ -96,7 +96,7 @@ class UpdateLive(unittest.TestCase):
         self.assertEqual((code, self.live.read_text()), (1, "old"), said)
         self.assertIn("is back", said)
         self.assertEqual((self.home / "keys.json").read_text(), "{}")
-        self.assertEqual(self.update(), (0, "waiting: this commit failed before, a newer one is tried"))
+        self.assertEqual(self.update(), (75, "waiting: this commit failed before, a newer one is tried"))
         (self.repo / "breaks").unlink()
         self.release("good")
         self.assertIn("installed", self.update()[1])
