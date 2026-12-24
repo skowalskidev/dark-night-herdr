@@ -58,7 +58,7 @@ checks the result. [AGENTS.md](AGENTS.md) has every step.
 | Layout | `layouts/dark-night.json`, `extras/settings.json` | Herdr's main layout with agents above spaces, JetBrains Mono 13, weight 500, line height 1.2 |
 | Inline input | `mods/dark-night-input/` | Press Cmd+Shift+J to focus the message field below the active terminal, Cmd+Shift+A to attach files. Type a slash after whitespace to choose a skill. |
 | Role marks | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch`, `mods/roles.js`, `agent-roles.example.json` | Role agents (a `role=` label, or a space or tab named exactly as the role) get a gold crown or a violet eye and sit in a **Team** section at the top of Agents whatever their status |
-| Quiet tabs | `mods/dark-night-agents.patch`, `mods/settle.js` | An agent tab with no activity for 3 days is put away once with Herdr's own `tab.settle` (still running; back when an agent needs you). One you bring back stays until something new happens in it |
+| Quiet tabs | `mods/dark-night-agents.patch`, `mods/settle.js` | An agent tab with no activity for 3 days is put away once with Herdr's own `tab.settle` (still running; back when an agent needs you). One you bring back stays until something new happens in it. `"quiet_tab_days"` in `settings.json` sets the days; `0` turns it off |
 | Profile sections | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch`, `mods/profiles.js`, `mods/profile-ui.js` | With `profile=` labels or `profile_command` in `settings.json`, spaces and the Team's role agents sit under a quiet, foldable section per profile. See [Profile sections](#profile-sections) |
 | Remote tags | `mods/dark-night-spaces.patch`, `mods/dark-night-agents.patch` | Spaces and agents on another machine get a blue cloud and the machine name |
 | Background work | `mods/dark-night-agents.patch`, `mods/background.js`, `mods/remote.js` | Under each local agent, and under each worker on another machine: its Claude Code background subagents and shells and its busiest processes. Local agents also get a PR link; a **Load** badge sits beside Agents. See [The Agents sidebar](#the-agents-sidebar) |
@@ -174,7 +174,7 @@ Under each local agent, one row per Claude Code background subagent or shell, wi
 
 - **Working**: a spinner.
 - **Queued**: the task waits on purpose and says why. A process publishes a wait beacon
-  (`~/.local/state/herdr/waits/<pid>.json`: pid, what, reason, beat, every) while it waits.
+  (`~/.local/state/herdr/waits/<pid>.json`, [format](docs/wait-beacon.md)) while it waits.
 - **Stale**: red, after 30 min with no heartbeat and no new output. A stale shell shows **Stop**. After 10 s,
   unless **Undo** is clicked, its own process group (the shell Claude Code started for it) gets SIGTERM.
   A task stale for over an hour posts one Herdr toast.
