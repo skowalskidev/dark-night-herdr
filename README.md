@@ -26,6 +26,19 @@ lists the matching skills.
 Images pasted into the message field show as thumbnails (hover one for a larger view); any other file shows as
 a chip with its type icon and size.
 
+## Use it with the agent config
+
+Dark Night is made beside [dotagents](https://github.com/skowalskidev/dotagents), a config for Claude Code and Codex. Use both together:
+the config starts and steers the agents, Dark Night shows them (who leads, which agents work, what waits on you).
+
+| | Dark Night alone | With the agent config |
+|---|---|---|
+| Orchestrator and Reviewer | you name the spaces yourself | the config labels them, the marks follow |
+| Waiting work | busy or idle | also **queued**, with its reason |
+| Updates | you run the installer | the running look follows `main` by itself |
+
+Each works without the other.
+
 ## Install with an AI agent
 
 Paste this into Claude Code, Codex or any coding agent:
