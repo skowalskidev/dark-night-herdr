@@ -30,6 +30,8 @@ export function createDelivery({ send, release, onChange = () => {}, onDelivered
   }
   return {
     get pending() { return queue.length + Number(Boolean(active)); },
+    // What a reload would lose: the send on its way and those behind it.
+    get entries() { return [active, ...queue].filter(Boolean); },
     get forcing() { return Boolean(releasing); },
     // Release hc's draft gate on the original send. Never replay its payload:
     // an acknowledgement can race this action after bytes have already arrived.

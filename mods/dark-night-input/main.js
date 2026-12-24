@@ -34,6 +34,16 @@ export function keyBindings() {
 }
 const empty = () => ({ text: "", attachments: [] });
 
+// Unsent text outlives a reload of this mod (an update of the look reloads it): one draft per terminal in the
+// mod's own store, which Herdr keeps private to this computer's user.
+export function keptDrafts(raw) {
+  let stored;
+  try { stored = JSON.parse(raw || "{}"); } catch { return {}; }
+  const good = draft => draft && typeof draft.text === "string" && Array.isArray(draft.attachments);
+  return Object.fromEntries(Object.entries(stored || {}).filter(([, kept]) => good(kept))
+    .map(([target, kept]) => [target, { text: kept.text, attachments: kept.attachments, sending: (kept.sending || []).filter(good) }]));
+}
+
 function decode(result) {
   let value;
   try { value = JSON.parse(result.stdout); } catch { throw Error("The input service did not respond."); }
@@ -129,6 +139,7 @@ export default class InlineInput extends View {
     this.field.set_soft_wrap(true);
     this.handle = cx.focus_handle();
     this.sessions = new Map();
+    this.kept = checking() ? {} : keptDrafts(localStorage.getItem("drafts"));
     this.target = null;
     this.items = [];
     this.at = 0;
@@ -188,7 +199,8 @@ export default class InlineInput extends View {
 
   session(target) {
     if (this.sessions.has(target)) return this.sessions.get(target);
-    const entry = { draft: empty(), history: [], historyIndex: null, original: null, message: "", imports: 0 };
+    const kept = this.kept[target];
+    const entry = { draft: kept ? { text: kept.text, attachments: kept.attachments } : empty(), unconfirmed: kept?.sending || [], history: [], historyIndex: null, original: null, message: "", imports: 0 };
     entry.delivery = createDelivery({
       send: snapshot => this.request("send", target, snapshot),
       release: async snapshot => {
@@ -218,8 +230,37 @@ export default class InlineInput extends View {
         const result = await this.request("history", target);
         entry.history = [...(result.history || []).filter(x => x.target === target), ...entry.history];
       } catch (error) { this.notice(target, error.message); }
+      this.returnUnconfirmed(target, entry);
     });
     return entry;
+  }
+
+  // A send that a reload cut off: one the history holds has arrived; any other comes back as text, never by a second send.
+  returnUnconfirmed(target, entry) {
+    const open = entry.unconfirmed.filter(sent => !entry.history.some(past => past.delivery === sent.delivery));
+    entry.unconfirmed = [];
+    if (!open.length) return;
+    const draft = recoveryDraft(open, entry.original ?? entry.draft);
+    entry.historyIndex = entry.original = null;
+    entry.draft = draft;
+    if (this.target === target) this.restore(draft);
+    this.notice(target, "The field was updated during a send. Check the terminal before sending this again.");
+  }
+
+  // Called with every poll, so no edit path can forget it; it writes only what changed.
+  keep() {
+    const all = { ...this.kept };
+    for (const [target, state] of this.sessions) {
+      const draft = state.original ?? state.draft, sending = [...state.unconfirmed, ...state.delivery.entries];
+      delete all[target];
+      if (draft.text || draft.attachments.length || sending.length)
+        all[target] = { text: draft.text, attachments: draft.attachments, sending };
+    }
+    const kept = Object.fromEntries(Object.entries(all).slice(-50)), saved = JSON.stringify(kept);
+    if (saved === this.saved) return;
+    localStorage.setItem("drafts", saved);
+    this.kept = kept;
+    this.saved = saved;
   }
 
   current() { return sourceAgent(agents(), focused(), this.target)?.address ?? null; }
@@ -230,6 +271,7 @@ export default class InlineInput extends View {
       this.target = next;
       this.restore(next ? this.session(next).draft : empty());
     }
+    this.keep();
     if (this.fieldFocused && this.target) this.complete();
     this.refreshMetrics();
     this.loadPreviews();

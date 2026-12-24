@@ -78,7 +78,13 @@ in Settings.
 
 ![Dark Night terminal colours](assets/preview.png)
 
+To keep the running look on the newest `main`, let something that already runs on your computer call
+`python3 scripts/update-live.py` after it has pulled this repo. It waits for a pause in your typing, makes a backup,
+installs, checks, and puts the backup back if anything fails.
+
 ## Using the message field
+
+Unsent text and attachments stay in the field, per terminal, when the look is updated.
 
 Press **Cmd+Shift+J** to focus the field. Type `please /verify` and choose an installed skill. Words match in
 any order, across dashes and colons: `/full ship`, `/ship full` and `/sk:ship full` all find `sk:ship-full-detailed-workflow`.
