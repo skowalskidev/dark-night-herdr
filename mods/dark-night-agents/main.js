@@ -5,7 +5,7 @@ import { v_flex, h_flex, InputState } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, watchFolder, readTextFile, home, appHome, exec, hc, checking, notify, machines } from "herdr";
 import { roleFor, followRoles, agentRoleIndex, agentRoles } from "./roles.js";
 import { readCommands, commandArgs, parseProfile, groupByProfile, orderSections, labelProfile, pickProfile } from "./profiles.js";
-import { tabsToSettle } from "./settle.js";
+import { idleFrom, tabsToSettle } from "./settle.js";
 import { profileHeader, profileDivider, openProfileMenu, saveProfileLabel } from "./profile-ui.js";
 import { attentionGlyph, machineOf, needsAttention, statusColor, summarize, workerStatus, styleRow, selectedAgent } from "./sidebar.js";
 import { backgroundItems, busyProcesses, claudeProcesses, dueStaleAlerts, finishedAt, groupStillOwned, loadLevel, mergeHistory, parseHolders, parseLoad, parsePs, parseStat, parseWaits, pickPr, prLookupsDue, prQuery, recordFile, splitFinished, stopGroup, UNDO_MS, HISTORY_KEEP_MS } from "./background.js";
@@ -226,11 +226,13 @@ export default class Agents extends View {
     if (!checking()) { cx.timer.every(600000, () => this.settleQuiet()); this.settleQuiet(); }
   }
 
-  // Puts away each agent tab quiet for 3 days, once per quiet spell (a tab brought back waits for news), with
+  // Puts away each agent tab quiet for 3 days (settings.json quiet_tab_days; 0 is off), once per quiet spell (a tab brought back waits for news), with
   // Herdr's own tab.settle: nothing is closed or ended, and Herdr brings it back when an agent needs you.
-  settleQuiet() {
+  async settleQuiet() {
+    let text = null;
+    try { text = await readTextFile(appHome() + "/settings.json"); } catch {}
     const tabs = spaces().flatMap((sp) => sp.tabs ?? []);
-    const { settle, done } = tabsToSettle(tabs, agents(), stored("settled", {}), Date.now());
+    const { settle, done } = tabsToSettle(tabs, agents(), stored("settled", {}), Date.now(), idleFrom(text));
     for (const id of settle) run("tab.settle", { id });
     localStorage.setItem("settled", JSON.stringify(done));
   }

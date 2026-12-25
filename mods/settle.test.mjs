@@ -1,7 +1,7 @@
 // node --test mods/settle.test.mjs: which quiet agent tabs the Agents sidebar settles (mods/settle.js).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { IDLE_MS, lastActivity, tabsToSettle } from "./settle.js";
+import { IDLE_MS, idleFrom, lastActivity, tabsToSettle } from "./settle.js";
 
 const now = 10 * IDLE_MS;
 const old = now - IDLE_MS - 1;
@@ -43,4 +43,16 @@ test("gone tabs leave the record; a done agent counts as quiet", () => {
 test("activity is the newest known time", () => {
   assert.equal(lastActivity(tab("t", { changed_at: 5 }), [agent("t", 9), agent("t", null)]), 9);
   assert.equal(lastActivity(tab("t"), [agent("t", null)]), null);
+});
+
+test("settings.json sets the days, and 0 or false turns the rule off", () => {
+  assert.equal(idleFrom('{"quiet_tab_days": 7}'), 7 * 24 * 60 * 60 * 1000);
+  for (const text of [null, "", "{", "{}", "null", '{"quiet_tab_days": -1}', '{"quiet_tab_days": "never"}']) {
+    assert.equal(idleFrom(text), IDLE_MS, `${text} keeps the 3 days`);
+  }
+  const tabs = [tab("t1")], agents = [agent("t1", old)];
+  assert.deepEqual(tabsToSettle(tabs, agents, {}, now, idleFrom("{}")).settle, ["t1"]);
+  for (const off of ['{"quiet_tab_days": 0}', '{"quiet_tab_days": false}']) {
+    assert.deepEqual(tabsToSettle(tabs, agents, { t1: 5 }, now, idleFrom(off)), { settle: [], done: { t1: 5 } });
+  }
 });

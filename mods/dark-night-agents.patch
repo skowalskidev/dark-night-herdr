@@ -10,7 +10,7 @@
 +import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, watchFolder, readTextFile, home, appHome, exec, hc, checking, notify, machines } from "herdr";
 +import { roleFor, followRoles, agentRoleIndex, agentRoles } from "./roles.js";
 +import { readCommands, commandArgs, parseProfile, groupByProfile, orderSections, labelProfile, pickProfile } from "./profiles.js";
-+import { tabsToSettle } from "./settle.js";
++import { idleFrom, tabsToSettle } from "./settle.js";
 +import { profileHeader, profileDivider, openProfileMenu, saveProfileLabel } from "./profile-ui.js";
 +import { attentionGlyph, machineOf, needsAttention, statusColor, summarize, workerStatus, styleRow, selectedAgent } from "./sidebar.js";
 +import { backgroundItems, busyProcesses, claudeProcesses, dueStaleAlerts, finishedAt, groupStillOwned, loadLevel, mergeHistory, parseHolders, parseLoad, parsePs, parseStat, parseWaits, pickPr, prLookupsDue, prQuery, recordFile, splitFinished, stopGroup, UNDO_MS, HISTORY_KEEP_MS } from "./background.js";
@@ -154,7 +154,7 @@
      this.folded = new Set();
      // Each agent's last state and when it changed (ms), kept across restarts.
      try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}"); } catch { this.changed = {}; }
-@@ -93,8 +196,406 @@
+@@ -93,8 +196,408 @@
      if (!this.pendingPins.length) localStorage.removeItem("pins");
      this.migratingPins = new Set();
      cx.timer.every(30000, (cx) => cx.notify());
@@ -188,11 +188,13 @@
 +    if (!checking()) { cx.timer.every(600000, () => this.settleQuiet()); this.settleQuiet(); }
 +  }
 +
-+  // Puts away each agent tab quiet for 3 days, once per quiet spell (a tab brought back waits for news), with
++  // Puts away each agent tab quiet for 3 days (settings.json quiet_tab_days; 0 is off), once per quiet spell (a tab brought back waits for news), with
 +  // Herdr's own tab.settle: nothing is closed or ended, and Herdr brings it back when an agent needs you.
-+  settleQuiet() {
++  async settleQuiet() {
++    let text = null;
++    try { text = await readTextFile(appHome() + "/settings.json"); } catch {}
 +    const tabs = spaces().flatMap((sp) => sp.tabs ?? []);
-+    const { settle, done } = tabsToSettle(tabs, agents(), stored("settled", {}), Date.now());
++    const { settle, done } = tabsToSettle(tabs, agents(), stored("settled", {}), Date.now(), idleFrom(text));
 +    for (const id of settle) run("tab.settle", { id });
 +    localStorage.setItem("settled", JSON.stringify(done));
 +  }
@@ -561,7 +563,7 @@
    // Stamps agents whose state changed. Done and idle count as one: looking at a
    // finished agent turns done into idle, and looking isn't the agent doing anything.
    track(list, now) {
-@@ -163,33 +664,88 @@
+@@ -163,33 +666,88 @@
          })
          .child(svg(`mods/workspace-chrome/${s.icon}.svg`).size(14).flex_none().text_color(t.muted))
          .child(div().flex_1().child(s.label))
@@ -658,7 +660,7 @@
        .pr(8)
        .rounded(8)
        .h(26)
-@@ -197,67 +753,97 @@
+@@ -197,67 +755,97 @@
        .gap(0)
        .items_center()
        .text_size(12.5)
@@ -779,7 +781,7 @@
        const top = sts.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
        const open = !this.folded.has(a.address);
        return div()
-@@ -269,7 +855,7 @@
+@@ -269,7 +857,7 @@
          .items_center()
          .rounded(4)
          .text_size(11)
@@ -788,7 +790,7 @@
          .cursor_pointer()
          .hover((s) => s.bg(t.hover).text_color(t.foreground))
          .on_click((_e, cx) => {
-@@ -278,14 +864,27 @@
+@@ -278,14 +866,27 @@
            cx.notify();
          })
          .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none())
@@ -818,7 +820,7 @@
      const tabs = new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
      const labels = new Map(list.map(a => {
        const tab = tabs.get(a.tab);
-@@ -300,11 +899,16 @@
+@@ -300,11 +901,16 @@
        if (detail.get(a.address) == null && seen[`${a.space_name}\u0000`] > 1) detail.set(a.address, label(a));
      }
  
@@ -839,7 +841,7 @@
        if (collapsed) {
          return h_flex()
            .id(`ag-${a.address}`)
-@@ -315,14 +919,13 @@
+@@ -315,14 +921,13 @@
            .flex_none()
            .items_center()
            .gap(4)
@@ -857,7 +859,7 @@
        const isPinned = a.pinned;
        const pin = div()
          .id(`pin-${a.address}`)
-@@ -343,8 +946,22 @@
+@@ -343,8 +948,22 @@
          .child(svg(`mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`).size(13));
        // Under a space header the space goes without saying; an automatic tab number says nothing.
        // Without a space header above (priority, pinned) the row names its space.
@@ -882,7 +884,7 @@
        return h_flex()
          .id(`ag-${a.address}`)
          .px(8)
-@@ -353,9 +970,8 @@
+@@ -353,9 +972,8 @@
          .rounded(8)
          .items_center()
          .gap(9)
@@ -893,7 +895,7 @@
          .on_hover((on, cx) => {
            if (on) this.hovered = a.address;
            else if (this.hovered === a.address) this.hovered = null;
-@@ -363,34 +979,41 @@
+@@ -363,34 +981,41 @@
          })
          .on_click(() => run("pane.focus", { pane: a.pane }))
          .when(Boolean(pic), el => el.child(div().id(`agent-fold-${a.address}`)
@@ -943,7 +945,7 @@
        const top = g.members.reduce((m, a) => ((RANK[a.status] ?? 0) > (RANK[m] ?? 0) ? a.status : m), null);
        return h_flex()
          .id(g.id)
-@@ -408,16 +1031,55 @@
+@@ -408,16 +1033,55 @@
            open ? this.folded.add(g.id) : this.folded.delete(g.id);
            cx.notify();
          })
@@ -1002,7 +1004,7 @@
  
      return v_flex()
        .size_full()
-@@ -436,14 +1098,16 @@
+@@ -436,14 +1100,16 @@
              .flex_none()
              .items_center()
              .justify_between()

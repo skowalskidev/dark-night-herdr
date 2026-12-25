@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { ARCHIVE_MS, backgroundItems, busyProcesses, claudeProcesses, descendants, dueStaleAlerts, groupStillOwned, HISTORY_MAX, HISTORY_KEEP_MS, loadLevel, mergeHistory, parseHolders, parseLoad, parsePs, parseStat, parseWaits, pickPr, prBranch, prLookupsDue, prNumberIn, prQuery, projectFolder, recordFile, recordTitle, splitFinished, STALE_ALERT_MS, STALE_MS, stopGroup } from "./background.js";
 
 const PS = `
@@ -292,4 +293,14 @@ test("stop on real processes: SIGTERM reaches the task's group and nothing else"
     try { process.kill(-task.pid, "SIGKILL"); } catch {}
     sibling.kill("SIGKILL");
   }
+});
+
+test("the sample in docs/wait-beacon.md is read as described there", () => {
+  const text = readFileSync(new URL("../docs/wait-beacon.sample.json", import.meta.url), "utf8");
+  const sample = JSON.parse(text), procs = [{ pid: sample.pid }];
+  const limit = (sample.beat + 2 * sample.every + 60) * 1000;
+  assert.deepEqual([...parseWaits(text, limit, procs)],
+    [[sample.pid, { what: sample.what, reason: sample.reason, since: sample.since * 1000 }]]);
+  assert.equal(parseWaits(text, limit + 1, procs).size, 0, "an old beat is ignored");
+  assert.equal(parseWaits(text, limit, []).size, 0, "a process that ended is ignored");
 });

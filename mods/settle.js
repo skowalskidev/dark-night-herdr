@@ -4,7 +4,17 @@
 // or by showing it) is not settled again until something in it happens. Nothing is closed or ended; a settled
 // tab comes back by itself when an agent in it needs you (Herdr).
 // Pure, so it runs under node for the test; the mod passes Herdr's lists in.
-export const IDLE_MS = 3 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+export const IDLE_MS = 3 * DAY_MS;
+
+// How long a tab stays quiet before it is put away: settings.json "quiet_tab_days", a number of days; 0 or false
+// turns the rule off. No key, a broken file or any other value means the 3 days.
+export function idleFrom(settingsText) {
+  let days;
+  try { days = JSON.parse(settingsText ?? "{}")?.quiet_tab_days; } catch { return IDLE_MS; }
+  if (days === 0 || days === false) return Infinity;
+  return Number.isFinite(days) && days > 0 ? days * DAY_MS : IDLE_MS;
+}
 
 // The newest activity in a tab: its agents' `since` and its own `changed_at`; null when none is known
 // (nothing reported since Herdr started), and then it is never settled.
