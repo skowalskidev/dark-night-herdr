@@ -32,8 +32,9 @@ if args[0] != 'connect': log(args)
 action = args[0]
 if action == 'get':
     name = os.environ.get('HC_FOREGROUND', 'example')
+    asked = sum(json.loads(line)[0] == 'get' for line in open(os.environ['HC_LOG']))
     print(json.dumps(dict(address=args[-1].split('/')[-1], state='live',
-                          status=json.loads(os.environ['HC_STATUS_RAW']) if 'HC_STATUS_RAW' in os.environ else dict(app=os.environ.get('HC_APP','example'), state=os.environ.get('HC_STATUS','idle')),
+                          status=json.loads(os.environ['HC_STATUS_RAW']) if 'HC_STATUS_RAW' in os.environ else dict(app=os.environ.get('HC_APP','example'), state='blocked' if asked <= int(os.environ.get('HC_BLOCKED_GETS','0')) else os.environ.get('HC_STATUS','idle')),
                           foreground=dict(name=name, argv=json.loads(os.environ.get('HC_ARGV',json.dumps([name])))))))
 elif action == 'put':
     print(json.dumps(dict(path='/remote/copied.png', bytes=Path(args[-1]).stat().st_size)))
@@ -286,6 +287,22 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
             self.env["HC_FOREGROUND"] = process
             self.call("send","--session","t1","--target","t1","--text","draft",fail=True)
         self.assertEqual([a[0] for a in self.calls()],["get","get"])
+
+    def test_a_message_waits_out_a_question_and_a_return_is_noted_without_its_text(self):
+        payload = dict(target="t1", session="t1", text="secret words")
+        self.env.update(HC_BLOCKED_GETS="2")
+        self.assertTrue(self.call("send", data=payload)["sent"])
+        self.assertEqual([c[0] for c in self.calls()], ["get", "get", "get", "send"])
+        note = self.home / ".local/state/dark-night-herdr/input/returned.jsonl"
+        self.assertFalse(note.exists())
+        self.env.update(HC_BLOCKED_GETS="99", HERDR_WAIT_IN_LINE="1.2")
+        self.call("send", data=payload, fail=True)
+        self.assertEqual(sum(c[0] == "send" for c in self.calls()), 1)
+        row = json.loads(note.read_text())
+        self.assertEqual((row["terminal"], row["why"]), ("t1", "Select a live agent terminal ready for input."))
+        self.assertGreater(row["seconds"], 1)
+        self.assertNotIn("secret", note.read_text())
+        self.assertEqual(note.stat().st_mode & 0o777, 0o600)
 
     def test_version_named_agent_and_shell_guard(self):
         launcher = str(self.home / ".local/share/claude/versions/2.1.335")

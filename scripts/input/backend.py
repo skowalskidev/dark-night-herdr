@@ -379,8 +379,8 @@ def appearance(home):
     return result
 
 
-def check_target(hc, target):
-    terminal = command_json([hc, "get", "--json", target], "Cannot inspect the selected terminal.")
+def check_target(hc, target, terminal=None):
+    terminal = terminal or command_json([hc, "get", "--json", target], "Cannot inspect the selected terminal.")
     foreground = terminal.get("foreground") or {}
     status = terminal.get("status") or {}
     if not isinstance(foreground, dict) or not isinstance(status, dict):
@@ -491,7 +491,33 @@ def empty_prompt(hc, target, screen=None):
         viewer.stdout.close()
 
 
-def send_message(hc, target, payload, folder, *, timeout=90, cancel_timeout=2, force_timeout=8):
+# A message waits its turn this long: hc holds it while the terminal is busy, and the field shows it as pending with "Send
+# now". With the 60 s of press_held_enter it stays below the mod's own limit for one send (makeRequest in
+# mods/dark-night-input/main.js, 600 s). At 90 s, 5 of 203 sends came back into the field.
+WAIT_IN_LINE = 500
+
+
+def ready_agent(hc, target, deadline, *, every=1.0):
+    """check_target, after any question the agent shows is answered: a message sent meanwhile waits, it doesn't come back."""
+    while True:
+        terminal = command_json([hc, "get", "--json", target], "Cannot inspect the selected terminal.")
+        status = terminal.get("status")
+        if not isinstance(status, dict) or status.get("state") != "blocked" or time.monotonic() >= deadline:
+            return check_target(hc, target, terminal)
+        time.sleep(every)
+
+
+def note_return(base, seconds, error):
+    """One line per message that came back: when, after how long and why. Never its text."""
+    try:
+        with (base.parent / "returned.jsonl").open("a") as log:
+            os.fchmod(log.fileno(), 0o600)
+            log.write(json.dumps(dict(at=int(time.time()), terminal=base.name, seconds=round(seconds, 1), why=str(error)[:200])) + "\n")
+    except OSError:
+        pass  # the message itself is already back in the field
+
+
+def send_message(hc, target, payload, folder, *, timeout=WAIT_IN_LINE, cancel_timeout=2, force_timeout=8):
     """Only a confirmed pre-typing cancellation permits a verified-empty replay."""
     force = folder / "force"
     child = subprocess.Popen([hc, "connect"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -700,7 +726,7 @@ def press_held_enter(hc, target, draft, paths=(), *, settle=1.0, limit=60.0, pre
     return True
 
 
-def send_and_submit(hc, target, payload, folder, draft, paths):
+def send_and_submit(hc, target, payload, folder, draft, paths, **limit):
     """Send, and press a dropped Enter again without waiting for hc's answer. False: still held."""
     try:
         clear = held_draft(command_json([hc, "read", "--json", target], UNCONFIRMED), draft, paths) is False
@@ -711,7 +737,7 @@ def send_and_submit(hc, target, payload, folder, draft, paths):
         press_held_enter(hc, target, draft, paths, answered=answered, stop=stop, clear=clear)), daemon=True)
     watch.start()
     try:
-        send_message(hc, target, payload, folder)
+        send_message(hc, target, payload, folder, **limit)
         answered.set()
         watch.join()
     except BaseException:
@@ -724,8 +750,12 @@ def send_and_submit(hc, target, payload, folder, draft, paths):
 def submit(base, target, session, draft, items, delivery):
     folder = delivery_folder(base, delivery)
     folder.mkdir(mode=0o700)
+    began = time.monotonic()
     try:
         return submit_entry(base, target, session, draft, items, folder)
+    except (OSError, ValueError) as error:
+        note_return(base, time.monotonic() - began, error)
+        raise
     finally:
         # Retire the signal path atomically before removing its contents. A late
         # release cannot add a marker between rmtree's directory scan and rmdir.
@@ -742,7 +772,8 @@ def submit_entry(base, target, session, draft, items, folder):
     if not draft.strip() and not attachments:
         raise ValueError("The draft is empty.")
     hc = os.environ.get("HERDR_HC", "hc")
-    claude = check_target(hc, target)["status"].get("app") == "claude-code"
+    until = time.monotonic() + float(os.environ.get("HERDR_WAIT_IN_LINE", WAIT_IN_LINE))
+    claude = ready_agent(hc, target, until)["status"].get("app") == "claude-code"
     paths = []
     for attachment in attachments:
         path = attachment["path"]
@@ -755,10 +786,11 @@ def submit_entry(base, target, session, draft, items, folder):
     if paths:
         check_target(hc, target)
     payload = "\n".join(([draft] if draft else []) + paths)
+    left = dict(timeout=max(1, until - time.monotonic()))
     if claude:
-        held = not send_and_submit(hc, target, payload, folder, draft, paths)
+        held = not send_and_submit(hc, target, payload, folder, draft, paths, **left)
     else:
-        send_message(hc, target, payload, folder)
+        send_message(hc, target, payload, folder, **left)
         held = False
     warning = "Claude has not taken this message yet. Check its input before sending more." if held else None
     try:
