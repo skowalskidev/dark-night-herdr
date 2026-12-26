@@ -37,6 +37,7 @@ if action == 'get':
                           status=json.loads(os.environ['HC_STATUS_RAW']) if 'HC_STATUS_RAW' in os.environ else dict(app=os.environ.get('HC_APP','example'), state='blocked' if asked <= int(os.environ.get('HC_BLOCKED_GETS','0')) else os.environ.get('HC_STATUS','idle')),
                           foreground=dict(name=name, argv=json.loads(os.environ.get('HC_ARGV',json.dumps([name])))))))
 elif action == 'put':
+    time.sleep(float(os.environ.get('HC_PUT_TAKES','0')))
     print(json.dumps(dict(path='/remote/copied.png', bytes=Path(args[-1]).stat().st_size)))
 elif action == 'send':
     print('{"turn":1}')
@@ -342,6 +343,31 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
             self.assertEqual(sum(c[0] == "send" for c in self.calls()), int("HC_WAIT" in wait))
             self.assertEqual(self.call("history", "--session", "t1")["history"], [])
         self.assertTrue(self.call("recall", data=data)["ended"])
+
+    def test_a_reload_during_a_slow_upload_sends_nothing(self):
+        import time
+        data = dict(session="far/t1", delivery="fixture-upload")
+        proc = subprocess.Popen([sys.executable, str(ADAPTER), "send", "--home", str(self.home), "--input-json"],
+                                env=dict(self.env, HC_PUT_TAKES="1.5"), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        attached = self.call("attach", "--session", "far/t1", str(self.src))["attachments"]
+        proc.stdin.write(json.dumps(dict(data, target="far/t1", text="once", attachments=attached)))
+        proc.stdin.close()
+        until = time.monotonic() + 10
+        while not any(c[0] == "put" for c in self.calls()):
+            self.assertLess(time.monotonic(), until, "the upload never began")
+            time.sleep(.01)
+        self.assertTrue(self.call("recall", data=data)["ended"])
+        self.assertNotEqual(proc.wait(timeout=5), 0)
+        proc.stdout.close()
+        self.assertFalse([c for c in self.calls() if c[0] == "send"])
+
+    def test_an_agent_that_reported_no_state_gets_the_message_and_another_program_does_not(self):
+        payload = dict(target="t1", session="t1", text="hello")
+        for program, sent in (("claude", 1), ("codex", 1), ("zsh", 0), ("vim", 0), ("Python", 0)):
+            self.log.unlink(missing_ok=True)
+            self.env.update(HC_STATUS_RAW="null", HC_FOREGROUND=program)
+            self.call("send", data=payload, fail=not sent)
+            self.assertEqual(sum(c[0] == "send" for c in self.calls()), sent, program)
 
     def test_version_named_agent_and_shell_guard(self):
         launcher = str(self.home / ".local/share/claude/versions/2.1.335")
