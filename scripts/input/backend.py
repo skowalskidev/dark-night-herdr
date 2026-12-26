@@ -379,6 +379,10 @@ def appearance(home):
     return result
 
 
+# The app names hc reports for these programs. One that runs without having reported a state yet is still an agent.
+AGENTS = {"claude": "claude-code", "codex": "codex"}
+
+
 def check_target(hc, target, terminal=None):
     terminal = terminal or command_json([hc, "get", "--json", target], "Cannot inspect the selected terminal.")
     foreground = terminal.get("foreground") or {}
@@ -388,6 +392,9 @@ def check_target(hc, target, terminal=None):
     # A shell can inherit the previous agent's status. Require the current foreground process too.
     shells = {"sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "pwsh", "powershell", "cmd"}
     name = Path(foreground.get("name", "")).stem.lower().lstrip("-")
+    if not status and name in AGENTS:  # hc delivers to it, and refuses a question by itself
+        status = dict(app=AGENTS[name], state="idle")
+        terminal = {**terminal, "status": status}
     if (terminal.get("address") not in {target, target.split("/")[-1]} or terminal.get("state") != "live"
             or not status.get("app") or not name or name in shells
             or status.get("state") not in {"idle", "working", "done"}):
@@ -613,6 +620,8 @@ def send_message(hc, target, payload, folder, *, timeout=WAIT_IN_LINE, cancel_ti
             line.extend(read_bytes(1))
         if not isinstance(decode(line).get("result"), dict):
             raise ValueError(UNCONFIRMED)
+        if (folder / "recall").exists():  # reloaded while a file was uploading: its field offers the text again
+            raise ValueError(RECALLED)
         identifier, send_inflight = 1, True
         phase("Waiting for terminal confirmation.")
         request(identifier, "terminal.send", dict(terminal=target, text=payload))
