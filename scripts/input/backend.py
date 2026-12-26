@@ -492,19 +492,49 @@ def empty_prompt(hc, target, screen=None):
 
 
 # A message waits its turn this long: hc holds it while the terminal is busy, and the field shows it as pending with "Send
-# now". With the 60 s of press_held_enter it stays below the mod's own limit for one send (makeRequest in
-# mods/dark-night-input/main.js, 600 s). At 90 s, 5 of 203 sends came back into the field.
-WAIT_IN_LINE = 500
+# now". With the 60 s of press_held_enter and one slow upload (90 s) it stays below the mod's own limit for one send
+# (makeRequest in mods/dark-night-input/main.js, 600 s). At 90 s, 5 of 203 sends came back into the field.
+WAIT_IN_LINE = 400
+ASKED = "The agent shows a question. This message goes out once it is answered."
+RECALLED = "Delivery cancelled before typing. Draft preserved."
 
 
-def ready_agent(hc, target, deadline, *, every=1.0):
+class Asked(ValueError):
+    """hc refused before typing: the agent began to show a question."""
+
+
+def ready_agent(hc, target, deadline, folder, *, every=1.0):
     """check_target, after any question the agent shows is answered: a message sent meanwhile waits, it doesn't come back."""
     while True:
         terminal = command_json([hc, "get", "--json", target], "Cannot inspect the selected terminal.")
         status = terminal.get("status")
         if not isinstance(status, dict) or status.get("state") != "blocked" or time.monotonic() >= deadline:
             return check_target(hc, target, terminal)
+        # An agent that ended can leave "blocked" behind: everything but the question must hold, or it is no use waiting.
+        check_target(hc, target, {**terminal, "status": {**status, "state": "idle"}})
+        if (folder / "recall").exists():
+            raise ValueError(RECALLED)
+        (folder / "phase").write_text(ASKED)
         time.sleep(every)
+
+
+def recall(folder, *, limit=12.0):
+    """End a send whose field was reloaded, before its text is offered again. True: that send is over, so the history says
+    whether it arrived. A process that died holds no lock, and its folder is cleared here."""
+    deadline = time.monotonic() + limit
+    while True:
+        try:
+            (folder / "recall").touch(mode=0o600)
+            with (folder / "alive").open("a") as alive:
+                fcntl.flock(alive, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                shutil.rmtree(folder, ignore_errors=True)
+                return True
+        except FileNotFoundError:
+            return True
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(.05)
 
 
 def note_return(base, seconds, error):
@@ -545,7 +575,7 @@ def send_message(hc, target, payload, folder, *, timeout=WAIT_IN_LINE, cancel_ti
 
     def expire():
         nonlocal timed_out, cancelled, deadline
-        if time.monotonic() < deadline:
+        if time.monotonic() < deadline and (timed_out or not send_inflight or not (folder / "recall").exists()):
             return
         if send_inflight and not timed_out:
             frame(dict(jsonrpc="2.0", method="$/cancelRequest", params={"id": identifier}))
@@ -610,11 +640,14 @@ def send_message(hc, target, payload, folder, *, timeout=WAIT_IN_LINE, cancel_ti
                 data = error.get("data") if isinstance(error, dict) else None
                 if not isinstance(data, dict):
                     raise ValueError(UNCONFIRMED)
+                # hc looks for a question right before it types, so this refusal means nothing was typed.
+                if identifier == 1 and data.get("kind") == "blocked" and " is blocked (" in str(error.get("message")):
+                    raise Asked("Select a live agent terminal ready for input.")
                 if (cancelled and send_inflight and data.get("kind") == "cancelled"
                         and error.get("message") == "send cancelled before typing"):
                     send_inflight = False
                     if timed_out:
-                        raise ValueError("Delivery cancelled before typing. Draft preserved.")
+                        raise ValueError(RECALLED)
                     if forced:
                         raise ValueError(UNCONFIRMED)
                     terminal = check_target(hc, target)
@@ -751,6 +784,8 @@ def submit(base, target, session, draft, items, delivery):
     folder = delivery_folder(base, delivery)
     folder.mkdir(mode=0o700)
     began = time.monotonic()
+    alive = (folder / "alive").open("a")
+    fcntl.flock(alive, fcntl.LOCK_EX)  # held until this process ends, however it ends
     try:
         return submit_entry(base, target, session, draft, items, folder)
     except (OSError, ValueError) as error:
@@ -762,6 +797,7 @@ def submit(base, target, session, draft, items, delivery):
         retired = folder.with_name(folder.name + ".done")
         folder.rename(retired)
         shutil.rmtree(retired)
+        alive.close()
 
 
 def submit_entry(base, target, session, draft, items, folder):
@@ -773,7 +809,7 @@ def submit_entry(base, target, session, draft, items, folder):
         raise ValueError("The draft is empty.")
     hc = os.environ.get("HERDR_HC", "hc")
     until = time.monotonic() + float(os.environ.get("HERDR_WAIT_IN_LINE", WAIT_IN_LINE))
-    claude = ready_agent(hc, target, until)["status"].get("app") == "claude-code"
+    claude = ready_agent(hc, target, until, folder)["status"].get("app") == "claude-code"
     paths = []
     for attachment in attachments:
         path = attachment["path"]
@@ -784,14 +820,21 @@ def submit_entry(base, target, session, draft, items, folder):
                 raise ValueError("Incomplete file transfer.")
         paths.append(path)
     if paths:
-        check_target(hc, target)
+        ready_agent(hc, target, until, folder)
     payload = "\n".join(([draft] if draft else []) + paths)
-    left = dict(timeout=max(1, until - time.monotonic()))
-    if claude:
-        held = not send_and_submit(hc, target, payload, folder, draft, paths, **left)
-    else:
-        send_message(hc, target, payload, folder, **left)
-        held = False
+    while True:
+        left, held = dict(timeout=max(1, until - time.monotonic())), False
+        try:
+            if claude:
+                held = not send_and_submit(hc, target, payload, folder, draft, paths, **left)
+            else:
+                send_message(hc, target, payload, folder, **left)
+            break
+        except Asked:
+            if time.monotonic() >= until:
+                raise
+            time.sleep(.5)
+            ready_agent(hc, target, until, folder)
     warning = "Claude has not taken this message yet. Check its input before sending more." if held else None
     try:
         with (base / "history.lock").open("a") as lock:
@@ -813,12 +856,12 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="action", required=True)
-    for action in ("skills", "attach", "paste", "send", "release", "history", "target", "capture-folder", "appearance", "request-folder", "preview"):
+    for action in ("skills", "attach", "paste", "send", "release", "recall", "history", "target", "capture-folder", "appearance", "request-folder", "preview"):
         sub = commands.add_parser(action)
         sub.add_argument("--home", type=Path)
         if action not in {"skills", "target", "appearance", "request-folder"}:
             sub.add_argument("--session")
-        if action in {"attach", "send", "release", "appearance", "preview"}:
+        if action in {"attach", "send", "release", "recall", "appearance", "preview"}:
             sub.add_argument("--input-json", action="store_true")
         if action == "attach":
             sub.add_argument("paths", nargs="*")
@@ -846,6 +889,11 @@ def main():
         raise ValueError("Expected an input object.")
     session = data.get("session", args.session)
     base = session_dir(args.home, session)
+    if args.action == "recall":
+        folder = delivery_folder(base, data.get("delivery"))
+        if folder.is_symlink():
+            raise ValueError("Unsafe delivery directory.")
+        return {"ended": recall(folder)}
     if args.action == "release":
         folder = delivery_folder(base, data.get("delivery"))
         try:
@@ -857,7 +905,8 @@ def main():
         try:
             fd = os.open(folder / "force", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             os.close(fd)
-            message = "Send now requested. Waiting for terminal confirmation."
+            asked = (folder / "phase").exists() and (folder / "phase").read_text() == ASKED
+            message = ASKED if asked else "Send now requested. Waiting for terminal confirmation."
         except FileExistsError:
             try:
                 message = (folder / "phase").read_text()

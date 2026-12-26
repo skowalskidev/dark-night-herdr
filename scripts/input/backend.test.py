@@ -96,6 +96,8 @@ elif action == 'connect':
                 log(['answered'])
             if os.environ.get('HC_MALFORMED'):
                 reply(json.loads(os.environ['HC_MALFORMED'])); continue
+            if os.environ.get('HC_ASKS_LATE') and sum('"send"' in l for l in open(os.environ['HC_LOG'])) == 1:
+                reply(dict(id=message['id'],error=dict(message='t1 is blocked (question)',data=dict(kind='blocked')))); continue
             if os.environ.get('HC_WAIT') and (pending is None or os.environ.get('HC_WAIT_ALL')):
                 pending=message['id']; continue
         elif method == 'terminal.keys':
@@ -295,6 +297,7 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
         self.assertEqual([c[0] for c in self.calls()], ["get", "get", "get", "send"])
         note = self.home / ".local/state/dark-night-herdr/input/returned.jsonl"
         self.assertFalse(note.exists())
+        self.assertEqual(self.backend().WAIT_IN_LINE, 400)
         self.env.update(HC_BLOCKED_GETS="99", HERDR_WAIT_IN_LINE="1.2")
         self.call("send", data=payload, fail=True)
         self.assertEqual(sum(c[0] == "send" for c in self.calls()), 1)
@@ -303,6 +306,42 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
         self.assertGreater(row["seconds"], 1)
         self.assertNotIn("secret", note.read_text())
         self.assertEqual(note.stat().st_mode & 0o777, 0o600)
+
+    def test_a_question_that_appears_while_sending_is_waited_out_too(self):
+        self.env.update(HC_ASKS_LATE="1")
+        self.assertTrue(self.call("send", data=dict(target="t1", session="t1", text="x"))["sent"])
+        self.assertEqual([c[0] for c in self.calls()], ["get", "send", "get", "send"])
+
+    def test_an_ended_agent_that_left_a_question_behind_is_no_reason_to_wait(self):
+        self.env.update(HC_BLOCKED_GETS="99", HC_FOREGROUND="zsh")
+        self.call("send", data=dict(target="t1", session="t1", text="x"), fail=True)
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_a_reload_ends_the_waiting_send_so_its_text_can_be_sent_again_once(self):
+        import time
+        folder = self.home / ".local/state/dark-night-herdr/input/t1/delivery-fixture-recall"
+        data = dict(session="t1", delivery="fixture-recall")
+        for wait, killed in ((dict(HC_BLOCKED_GETS="99"), False), (dict(HC_WAIT="1"), False), (dict(HC_BLOCKED_GETS="99"), True)):
+            self.log.unlink(missing_ok=True)
+            proc = subprocess.Popen([sys.executable, str(ADAPTER), "send", "--home", str(self.home), "--input-json"],
+                                    env=dict(self.env, **wait), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            proc.stdin.write(json.dumps(dict(data, target="t1", text="once")))
+            proc.stdin.close()
+            until = time.monotonic() + 10
+            while not ((folder / "phase").exists() and (killed or "HC_WAIT" not in wait or any(c[0] == "send" for c in self.calls()))):
+                self.assertLess(time.monotonic(), until, "the send never waited")
+                time.sleep(.01)
+            if "HC_WAIT" not in wait and not killed:
+                self.assertIn("question", self.call("release", data=data)["message"])
+            if killed:
+                proc.kill(); proc.wait()
+            self.assertTrue(self.call("recall", data=data)["ended"])
+            self.assertFalse(folder.exists())
+            self.assertNotEqual(proc.wait(timeout=5), 0)
+            proc.stdout.close()
+            self.assertEqual(sum(c[0] == "send" for c in self.calls()), int("HC_WAIT" in wait))
+            self.assertEqual(self.call("history", "--session", "t1")["history"], [])
+        self.assertTrue(self.call("recall", data=data)["ended"])
 
     def test_version_named_agent_and_shell_guard(self):
         launcher = str(self.home / ".local/share/claude/versions/2.1.335")

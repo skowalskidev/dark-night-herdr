@@ -230,14 +230,24 @@ export default class InlineInput extends View {
         const result = await this.request("history", target);
         entry.history = [...(result.history || []).filter(x => x.target === target), ...entry.history];
       } catch (error) { this.notice(target, error.message); }
-      this.returnUnconfirmed(target, entry);
+      await this.returnUnconfirmed(target, entry);
     });
     return entry;
   }
 
   // A send that a reload cut off: one the history holds has arrived; any other comes back as text, never by a second send.
-  returnUnconfirmed(target, entry) {
-    const open = entry.unconfirmed.filter(sent => !entry.history.some(past => past.delivery === sent.delivery));
+  // Its process can outlive the reload and still be waiting for the agent, so it is ended first; then the history is final.
+  async returnUnconfirmed(target, entry) {
+    const missing = () => entry.unconfirmed.filter(sent => !entry.history.some(past => past.delivery === sent.delivery));
+    const cut = missing();
+    if (cut.length) {
+      try {
+        await Promise.all(cut.map(sent => this.request("recall", target, { session: target, delivery: sent.delivery })));
+        const late = (await this.request("history", target)).history || [];
+        entry.history.push(...late.filter(past => past.target === target && cut.some(sent => sent.delivery === past.delivery)));
+      } catch (error) { this.notice(target, error.message); }
+    }
+    const open = missing();
     entry.unconfirmed = [];
     if (!open.length) return;
     const draft = recoveryDraft(open, entry.original ?? entry.draft);
