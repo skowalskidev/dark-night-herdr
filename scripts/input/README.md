@@ -130,7 +130,10 @@ answered. Any other text, an empty box or a queued message stops it. If the text
 still held, the send reports a warning instead of a failure, so the draft is never restored twice.
 
 The bridge uses the documented [framed API](https://github.com/herdrdev/herdr-core/blob/master/schema/README.md)
-through `hc connect`, with a private per-delivery marker. Ordinary sends wait up to 90 seconds;
+through `hc connect`, with a private per-delivery marker. Ordinary sends wait up to 400 seconds,
+and a question the agent shows counts as waiting: the message goes out once it is answered. A send that fails
+leaves one line in `returned.jsonl` (when, which terminal, how long, why; never its text). After a reload the field
+ends the sends that were still waiting (`recall`) before it gives their text back, so none can arrive later;
 the replacement send waits up to 8 seconds. Expiry requests cancellation and drains replies for
 2 more seconds before closing. A late success wins; only definite before-typing cancellation preserves the draft as unsent.
 Relay cancellation that says it may still have been typed remains unconfirmed and never triggers replay.

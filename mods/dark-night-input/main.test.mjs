@@ -104,6 +104,23 @@ test("a reload during a send: what the history holds is gone, the rest returns a
   assert.deepEqual(JSON.parse(localStorage.data.drafts).t1.sending, []);
 });
 
+test("a send that outlived the reload is ended first, and one that arrived meanwhile does not come back", async () => {
+  const localStorage = store(), before = fixture("", { localStorage }), asked = [];
+  before.type("late"); before.app.submit();
+  before.app.poll();
+  const { delivery } = JSON.parse(localStorage.data.drafts).t1.sending[0];
+  const after = fixture("", { localStorage });
+  after.app.request = async (action, target, payload) => {
+    asked.push(action);
+    if (action === "recall") assert.equal(payload.delivery, delivery);
+    return action === "history" ? { history: asked.includes("recall") ? [{ target: "t1", text: "late", attachments: [], delivery }] : [] } : { ended: true };
+  };
+  await wait();
+  assert.deepEqual(asked.filter(a => a !== "skills"), ["history", "recall", "history"]);
+  assert.equal(after.value(), "");
+  assert.equal(after.app.session("t1").history.length, 1);
+});
+
 test("a damaged store starts empty, and recalled history never replaces the kept draft", async () => {
   assert.equal(fixture("", { localStorage: store({ drafts: "{broken" }) }).value(), "");
   assert.equal(fixture("", { localStorage: store({ drafts: '{"t1":{"text":5}}' }) }).value(), "");
