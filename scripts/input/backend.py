@@ -397,7 +397,7 @@ def check_target(hc, target, terminal=None):
         terminal = {**terminal, "status": status}
     if (terminal.get("address") not in {target, target.split("/")[-1]} or terminal.get("state") != "live"
             or not status.get("app") or not name or name in shells
-            or status.get("state") not in {"idle", "working", "done"}):
+            or status.get("state") not in {"idle", "working", "done", "error"}):  # error: a turn hit the usage limit, the field takes text again
         raise ValueError("Select a live agent terminal ready for input.")
     # hc reports app identity separately from the OS process; launchers and interpreters may own the tty.
     argv = foreground.get("argv") or []
@@ -664,7 +664,7 @@ def send_message(hc, target, payload, folder, *, timeout=WAIT_IN_LINE, cancel_ti
                     if not isinstance(status, dict):
                         raise ValueError(UNCONFIRMED)
                     # A working Claude still edits its input box; only a dialog (blocked) is refused.
-                    if status.get("app") != "claude-code" or status.get("state") not in {"idle", "done", "working"}:
+                    if status.get("app") != "claude-code" or status.get("state") not in {"idle", "done", "working", "error"}:
                         raise ValueError("Delivery unconfirmed. Clear the Claude terminal draft before resending.")
                     before = command_json([hc, "read", "--json", target], UNCONFIRMED)
                     if prompt_rows(before) is None:

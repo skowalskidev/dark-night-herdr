@@ -369,6 +369,15 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
             self.call("send", data=payload, fail=not sent)
             self.assertEqual(sum(c[0] == "send" for c in self.calls()), sent, program)
 
+    def test_an_agent_whose_last_turn_failed_gets_the_message(self):
+        """At a full usage limit the agent reports an error and waits at its prompt: the "go on" after the reset came back ten times."""
+        payload = dict(target="t1", session="t1", text="go on")
+        for program, sent in (("claude", 1), ("zsh", 0)):
+            self.log.unlink(missing_ok=True)
+            self.env.update(HC_STATUS_RAW=json.dumps(dict(app="claude-code", state="error")), HC_FOREGROUND=program)
+            self.call("send", data=payload, fail=not sent)
+            self.assertEqual(sum(c[0] == "send" for c in self.calls()), sent, program)
+
     def test_version_named_agent_and_shell_guard(self):
         launcher = str(self.home / ".local/share/claude/versions/2.1.335")
         self.env.update(HC_FOREGROUND="2.1.335", HC_APP="claude-code", HC_ARGV=json.dumps([launcher]))
@@ -470,8 +479,10 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
 
     def test_force_sends_now_while_claude_works_but_never_into_a_dialog(self):
         (self.home / "delivery").mkdir(); (self.home / "delivery/force").touch()
-        self.protocol(status="working")
-        self.assertEqual(sum(c[0]=="send" for c in self.calls()),2)
+        for status in ("working", "error"):
+            self.log.unlink(missing_ok=True); (self.home / "delivery/force").touch()
+            self.protocol(status=status)
+            self.assertEqual(sum(c[0]=="send" for c in self.calls()),2,status)
         start=len(self.calls())
         with self.assertRaises(ValueError):
             self.protocol(status="blocked")
