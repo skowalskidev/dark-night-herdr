@@ -144,8 +144,9 @@ export function createSkillIndex({load, watch, fallback, onChange = () => {}, on
     } while (!closed)
   }
 
-  function refresh() {
+  function refresh({ join = false } = {}) {
     if (closed) return Promise.resolve()
+    if (join && running) return running
     revision++
     if (!running) running = rebuild().finally(() => { running = undefined })
     return running

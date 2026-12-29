@@ -5,6 +5,7 @@ Herdr’s GPUI Textarea, Popup and HoverCard render the field and its previews b
 discovery in the background and uses recursive watches to refresh added, edited, removed and linked
 skills. A failed refresh preserves the last usable snapshot. Keystrokes query the current snapshot
 in-process. Results show the skill name and description.
+Opening the slash menu refreshes its list in the background, including changes missed by folder watches, without restarting Herdr.
 
 Matching is token based and order-free. The query and each skill name split on spaces, dashes,
 colons, slashes, dots and underscores; each query word must start or appear inside some name word.
