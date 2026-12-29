@@ -3,7 +3,7 @@ import { Textarea, TextareaState, Popup, HoverCard, Button, VirtualListScrollHan
 import { appHome, readTextFile, agents, checking, exec, focused, nextCommand, pickFiles, props, run, settings, theme, watchFolder, writeTextFile } from "herdr";
 import { sourceAgent } from "./input-target.js";
 import { createDelivery, recoveryDraft } from "./input-delivery.js";
-import { createSkillIndex } from "./skill-index.js";
+import { createSkillIndex, skillToken } from "./skill-index.js";
 import { frameStyle, inputOutline, sendButtonStyle } from "./styles.js";
 
 const fieldContext = "HerdrInlineMessage";
@@ -145,16 +145,22 @@ export default class InlineInput extends View {
     this.at = 0;
     this.version = 0;
     this.lookup = "";
+    this.skillOpening = null;
     this.fieldFocused = false;
     this.request = makeRequest();
     this.previews = new Map();
     this.index = createSkillIndex({
       load: () => this.request("skills", this.target),
       watch: (directory, dirty) => {
-        let active = true, pending;
+        let active = true, pending, restarting = false;
         cx.spawn(async () => {
           while (active) {
-            try { pending = watchFolder(directory); await pending; }
+            try {
+              pending = watchFolder(directory);
+              if (restarting) dirty(); // reload after registering, so the debounce gap loses no changes
+              restarting = true;
+              await pending;
+            }
             catch { if (active) await cx.sleep(30000); }
             if (active) { dirty(); await cx.sleep(250); }
           }
@@ -331,6 +337,7 @@ export default class InlineInput extends View {
     ++this.version;
     this.items = [];
     this.at = 0;
+    this.skillOpening = null;
     const selection = this.field.selected_range();
     this.lookup = JSON.stringify([this.target, this.field.value(), selection.start, selection.end]);
     this.cx.notify();
@@ -345,7 +352,13 @@ export default class InlineInput extends View {
     this.items = [];
     this.at = 0;
     this.cx.notify();
-    if (!target || range.start !== range.end || !text.slice(0, range.end).includes("/")) return;
+    const slash = target && range.start === range.end && skillToken(text, range.end);
+    if (!slash) { this.skillOpening = null; return; }
+    const opening = JSON.stringify([target, range.end - slash.length]);
+    if (this.skillOpening !== opening) {
+      this.skillOpening = opening;
+      void this.index.refresh({ join: true }); // cached matches render now; onChange re-ranks after discovery
+    }
     const result = this.index.complete(text, range.end);
     if (version !== this.version || this.field.value() !== text) return;
     this.items = result.items || [];

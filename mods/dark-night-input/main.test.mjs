@@ -4,7 +4,7 @@ import vm from "node:vm";
 import test from "node:test";
 import { sourceAgent } from "../input-target.js";
 import { createDelivery, recoveryDraft } from "../input-delivery.js";
-import { createSkillIndex } from "../skill-index.js";
+import { createSkillIndex, skillToken } from "../skill-index.js";
 import { frameStyle, inputOutline, contrastRatio, sendButtonStyle, mix } from "../styles.js";
 
 const code = fs.readFileSync(new URL("main.js", import.meta.url), "utf8")
@@ -20,7 +20,7 @@ function store(initial = {}) {
 function fixture(command = null, extra = {}) {
   let expected = "t1", text = "", range = { start: 0, end: 0 };
   const tasks = [], sends = [], callbacks = {}, commands = [], bindings = [], grow = [];
-  const context = vm.createContext({ View: class {}, inputOutline, sendButtonStyle, settings: () => ({ font_size: 13, zoom: 1, terminal_line_height: 1.2 }), VirtualListScrollHandle: { new: () => ({ scroll_to_item() {} }) }, sourceAgent, createDelivery, recoveryDraft, createSkillIndex,
+  const context = vm.createContext({ View: class {}, inputOutline, sendButtonStyle, settings: () => ({ font_size: 13, zoom: 1, terminal_line_height: 1.2 }), VirtualListScrollHandle: { new: () => ({ scroll_to_item() {} }) }, sourceAgent, createDelivery, recoveryDraft, createSkillIndex, skillToken,
     checking: () => command === null, localStorage: store(),
     nextCommand: () => { if (command) { const value = command; command = ""; return Promise.resolve(value); } return new Promise(() => {}); },
     run: (...args) => commands.push(args), props: () => ({ root: "/fixture" }),
@@ -42,7 +42,7 @@ function fixture(command = null, extra = {}) {
     throw Error(action);
   };
   app.poll();
-  return { app, context, sends, commands, bindings, grow, changeTarget(value) { expected = value; app.poll(); },
+  return { app, context, cx, sends, commands, bindings, grow, changeTarget(value) { expected = value; app.poll(); },
     type(v) { app.field.set_selected_range({ start: v.length, end: v.length }); app.field.set_value(v); }, value: () => text };
 }
 
@@ -704,6 +704,113 @@ test("Escape keeps the menu closed through a background catalog refresh", async 
   assert.equal(f.app.items.length,1,"typing again reopens it");
   await f.app.index.refresh();
   assert.equal(f.app.items.length,1,"an open menu stays open and re-ranks");
+});
+
+test("a silent watcher cannot hide added, renamed or removed skills at the next opening", async () => {
+  const f = fixture();
+  let skills = [{ name: "old" }], reads = 0;
+  f.app.request = async action => {
+    if (action === "skills") { reads++; return { skills, watchPaths: ["/fixture/skills"] }; }
+    return { history: [] };
+  };
+  f.context.watchFolder = () => Object.assign(new Promise(() => {}), { cancel() {} });
+  await f.app.index.start();
+  f.app.fieldFocused = true;
+  for (const next of [[{ name: "old" }, { name: "added" }], [{ name: "renamed" }], []]) {
+    f.type("draft");
+    skills = next;
+    const before = f.app.index.complete("/", 1).items.map(item => item.value);
+    const count = reads;
+    f.type("/");
+    assert.deepEqual(Array.from(f.app.items, item => item.value), before, "opening paints the cached list synchronously");
+    await wait(); await wait();
+    assert.deepEqual(Array.from(f.app.items, item => item.value), next.map(item => item.name));
+    assert.equal(reads, count + 1, "one discovery per opening even with no matches left");
+  }
+  assert.equal(f.value(), "/", "catalog updates never replace the draft");
+  f.app.index.close();
+});
+
+test("five keys in an open menu start no second skill read", async () => {
+  const f = fixture();
+  await f.app.index.start();
+  let reads = 0, finish;
+  f.app.request = async () => { reads++; return new Promise(resolve => { finish = resolve; }); };
+  f.app.fieldFocused = true;
+  for (const text of ["/", "/v", "/ve", "/ver", "/veri", "/verif"]) f.type(text);
+  assert.equal(reads, 1);
+  assert.equal(f.app.items[0].value, "tools:verify", "typing uses the existing snapshot while discovery waits");
+  finish({ skills: [{ name: "verify-new" }] });
+  await wait(); await wait();
+  assert.equal(reads, 1, "onChange re-ranking does not reopen discovery");
+  assert.equal(f.app.items[0].value, "verify-new");
+  f.app.index.close();
+});
+
+test("an opening joins a skill read already in flight", async () => {
+  const f = fixture();
+  await f.app.index.start();
+  let reads = 0, finish;
+  f.app.request = async () => { reads++; return new Promise(resolve => { finish = resolve; }); };
+  const running = f.app.index.refresh();
+  f.app.fieldFocused = true;
+  f.type("/");
+  finish({ skills: [{ name: "joined" }] });
+  await running; await wait();
+  assert.equal(reads, 1, "joining does not invalidate the existing load and schedule another");
+  assert.equal(f.app.items[0].value, "joined");
+  f.app.index.close();
+});
+
+test("a failed opening read retains the last skill list and draft", async () => {
+  const f = fixture();
+  await f.app.index.start();
+  let reads = 0;
+  f.app.request = async () => { reads++; throw Error("fixture skill read failed"); };
+  f.app.fieldFocused = true;
+  f.type("please /");
+  const before = Array.from(f.app.items, item => item.value);
+  await wait(); await wait();
+  assert.equal(reads, 1);
+  assert.deepEqual(Array.from(f.app.items, item => item.value), before);
+  assert.equal(f.value(), "please /");
+  assert.match(f.app.session("t1").message, /fixture skill read failed/);
+  f.app.index.close();
+});
+
+test("a change in the 250 ms gap is read when the watch restarts without a refresh loop", async () => {
+  const watches = [], sleeps = [];
+  const f = fixture(null, { watchFolder: () => {
+    let finish;
+    const pending = new Promise(resolve => { finish = resolve; });
+    pending.cancel = () => {};
+    watches.push(finish);
+    return pending;
+  } });
+  f.cx.sleep = ms => new Promise(resolve => { if (ms === 250) sleeps.push(resolve); });
+  let skills = [{ name: "before" }], reads = 0;
+  const actions = [];
+  f.app.request = async action => {
+    actions.push(action);
+    if (action === "history") return { history: [] };
+    assert.equal(action, "skills");
+    reads++;
+    return { skills, watchPaths: ["/fixture/skills"] };
+  };
+  await f.app.index.start(); await wait();
+  assert.equal(watches.length, 1);
+  watches.shift()();
+  await wait();
+  assert.equal(sleeps.length, 1);
+  skills = [{ name: "inside-gap" }];
+  sleeps.shift()();
+  await wait(); await wait();
+  assert.deepEqual(f.app.index.complete("/", 1).items.map(item => item.value), ["inside-gap"]);
+  assert.equal(reads, 3, "initial read, event read and one read after watch registration: " + actions.join(", "));
+  assert.equal(actions.filter(action => action === "history").length, 1, "the fixture's startup history request is separate from discovery");
+  await wait();
+  assert.equal(reads, 3, "the re-arm refresh does not wake its own watcher");
+  f.app.index.close();
 });
 
 test("a 'preparing' Send now notice clears once that delivery is confirmed", async () => {

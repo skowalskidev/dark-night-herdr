@@ -63,6 +63,8 @@ computer. Keep its order: clean current main, nobody at the keyboard, backup, in
 
 ## Message field guards
 
+- Skill discovery refreshes once per slash-menu opening, joining an in-flight read, and after each watch re-arm; cached matches stay immediate and failed reads retain them (`mods/skill-index.js`, `mods/dark-night-input/main.js` and its headless tests).
+
 - Unsent text outlives a reload of the mod: `keep` stores one draft per terminal on every poll, `returnUnconfirmed` brings back a send that a reload cut off as text and never sends it again (`mods/dark-night-input/main.js` and its tests).
 
 - The footer fits its draft (1 to 4 rows, 40 to 190px) until the person drags it taller. A dragged height is kept per terminal (`footerHeight`): the field fills it, a longer draft grows it up to 60% of the window (layout `max` 900), and a drag back to the auto size returns to auto (`footerResized`, `fitFooter` in `mods/dark-night-input/main.js` and their tests).
