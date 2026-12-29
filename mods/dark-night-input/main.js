@@ -174,7 +174,7 @@ export default class InlineInput extends View {
       },
       // A refreshed catalog re-ranks an open menu, but never reopens one the
       // person closed with Escape on this same draft and caret.
-      onChange: () => { if (this.lookup !== this.escaped) this.lookup = ""; if (this.fieldFocused) this.complete(); else this.dismiss(); cx.notify(); },
+      onChange: () => { if (this.lookup !== this.escaped) this.lookup = ""; if (this.fieldFocused) this.complete(this.items[this.at]?.value); else this.dismiss(); cx.notify(); },
       onError: error => { if (this.target) this.notice(this.target, error.message); }
     });
     this.field.on("change", () => this.changed());
@@ -343,7 +343,8 @@ export default class InlineInput extends View {
     this.cx.notify();
   }
 
-  complete() {
+  // `keep`: the skill highlighted when a fresh list re-ranks an open menu, so Enter takes what the person sees.
+  complete(keep) {
     const text = this.field.value(), range = this.field.selected_range(), target = this.target;
     const token = JSON.stringify([target, text, range.start, range.end]);
     if (token === this.lookup) return;
@@ -362,7 +363,8 @@ export default class InlineInput extends View {
     const result = this.index.complete(text, range.end);
     if (version !== this.version || this.field.value() !== text) return;
     this.items = result.items || [];
-    if (this.items.length) this.menuScroll.scroll_to_item(0);
+    this.at = Math.max(0, this.items.findIndex(item => item.value === keep));
+    if (this.items.length) this.menuScroll.scroll_to_item(this.at);
     this.cx.notify();
   }
 

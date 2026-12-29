@@ -747,6 +747,26 @@ test("five keys in an open menu start no second skill read", async () => {
   f.app.index.close();
 });
 
+test("a list that arrives while the menu is open keeps the highlighted skill", async () => {
+  const f = fixture();
+  await f.app.index.start();
+  let finish;
+  f.app.request = async () => new Promise(resolve => { finish = resolve; });
+  f.app.fieldFocused = true;
+  f.type("/tools");
+  f.app.keyActions().down();
+  const chosen = f.app.items[1].value;
+  assert.equal(chosen, "tools:work-full");
+  finish({ skills: [{ name: "tools:added" }, { name: "tools:verify" }, { name: chosen }] });
+  await wait(); await wait();
+  assert.equal(f.app.items.length, 3, "the new list is shown");
+  assert.equal(f.app.items[f.app.at].value, chosen);
+  f.app.request = async () => ({ skills: [{ name: "tools:added" }, { name: "tools:verify" }] });
+  await f.app.index.refresh();
+  assert.equal(f.app.at, 0, "a skill that is gone leaves the best match highlighted");
+  f.app.index.close();
+});
+
 test("an opening joins a skill read already in flight", async () => {
   const f = fixture();
   await f.app.index.start();
