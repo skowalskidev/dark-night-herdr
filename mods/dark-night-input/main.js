@@ -1,7 +1,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { Textarea, TextareaState, Popup, HoverCard, Button, VirtualListScrollHandle, v_virtual_list, h_flex, v_flex } from "gpui-base";
-import { appHome, readTextFile, agents, checking, exec, focused, nextCommand, pickFiles, props, run, settings, theme, watchFolder, writeTextFile } from "herdr";
-import { sourceAgent } from "./input-target.js";
+import { appHome, readTextFile, agents, checking, exec, focused, nextCommand, panes, pickFiles, props, run, settings, terminals, theme, watchFolder, writeTextFile } from "herdr";
+import { recipients, sourceAgent } from "./input-target.js";
 import { createDelivery, recoveryDraft } from "./input-delivery.js";
 import { createSkillIndex, skillToken } from "./skill-index.js";
 import { frameStyle, inputOutline, sendButtonStyle } from "./styles.js";
@@ -279,7 +279,10 @@ export default class InlineInput extends View {
     this.saved = saved;
   }
 
-  current() { return sourceAgent(agents(), focused(), this.target)?.address ?? null; }
+  current() {
+    const focus = focused();
+    return sourceAgent(recipients(agents(), focus, panes, terminals), focus, this.target)?.address ?? null;
+  }
 
   poll() {
     const next = this.current();

@@ -369,6 +369,24 @@ sys.exit(1 if os.environ.get('HC_FAIL') == action else 0)
             self.call("send", data=payload, fail=not sent)
             self.assertEqual(sum(c[0] == "send" for c in self.calls()), sent, program)
 
+    def test_a_chat_resumed_through_a_launcher_gets_the_message_without_ever_reporting_a_state(self):
+        """After a restart of the computer Herdr resumes a chat by its command, often a launcher script; its Claude may never report."""
+        payload = dict(target="t1", session="t1", text="hello")
+        python = "/opt/python/Python"
+        for name, argv, sent in (
+                ("Python", [python, "/home/me/claude-launch.py", "--resume", "fixture"], 1),
+                ("node", ["node", "/lib/codex/bin/codex.js", "resume"], 1),
+                ("2.1.335", ["/home/me/.local/share/claude/versions/2.1.335", "--resume", "fixture"], 1),
+                ("Python", [python, "/home/me/report.py", "claude"], 0),
+                ("Python", [python, "-m", "claude"], 0),
+                ("vim", ["vim", "claude.md"], 0),
+                ("tail", ["tail", "claude.log"], 0),
+                ("zsh", ["zsh", "/home/me/claude-launch.sh"], 0)):
+            self.log.unlink(missing_ok=True)
+            self.env.update(HC_STATUS_RAW="null", HC_FOREGROUND=name, HC_ARGV=json.dumps(argv))
+            self.call("send", data=payload, fail=not sent)
+            self.assertEqual(sum(c[0] == "send" for c in self.calls()), sent, argv)
+
     def test_an_agent_whose_last_turn_failed_gets_the_message(self):
         """At a full usage limit the agent reports an error and waits at its prompt: the "go on" after the reset came back ten times."""
         payload = dict(target="t1", session="t1", text="go on")

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import test from "node:test";
-import { sourceAgent } from "../input-target.js";
+import { recipients, silentAgent, sourceAgent } from "../input-target.js";
 import { createDelivery, recoveryDraft } from "../input-delivery.js";
 import { createSkillIndex, skillToken } from "../skill-index.js";
 import { frameStyle, inputOutline, contrastRatio, sendButtonStyle, mix } from "../styles.js";
@@ -20,11 +20,12 @@ function store(initial = {}) {
 function fixture(command = null, extra = {}) {
   let expected = "t1", text = "", range = { start: 0, end: 0 };
   const tasks = [], sends = [], callbacks = {}, commands = [], bindings = [], grow = [];
-  const context = vm.createContext({ View: class {}, inputOutline, sendButtonStyle, settings: () => ({ font_size: 13, zoom: 1, terminal_line_height: 1.2 }), VirtualListScrollHandle: { new: () => ({ scroll_to_item() {} }) }, sourceAgent, createDelivery, recoveryDraft, createSkillIndex, skillToken,
+  const context = vm.createContext({ View: class {}, inputOutline, sendButtonStyle, settings: () => ({ font_size: 13, zoom: 1, terminal_line_height: 1.2 }), VirtualListScrollHandle: { new: () => ({ scroll_to_item() {} }) }, recipients, sourceAgent, createDelivery, recoveryDraft, createSkillIndex, skillToken,
     checking: () => command === null, localStorage: store(),
     nextCommand: () => { if (command) { const value = command; command = ""; return Promise.resolve(value); } return new Promise(() => {}); },
     run: (...args) => commands.push(args), props: () => ({ root: "/fixture" }),
     agents: () => [{ space: expected, tab: expected, address: expected }],
+    panes: () => [], terminals: () => [],
     focused: () => ({ space: expected, tab: expected, terminal: expected }),
     TextareaState: { new: () => ({ value: () => text, selected_range: () => range,
       set_value(v) { text = v; callbacks.change?.(); }, set_selected_range(v) { range = v; },
@@ -65,6 +66,72 @@ test("only explicit submissions send; an ack preserves later typing and queued e
   assert.equal(f.value(), "other terminal");
   f.changeTarget("t1");
   assert.equal(f.value(), "three");
+});
+
+// After a restart of the computer Herdr resumes a chat by its command, and its program can run on without ever
+// reporting a state: Herdr then lists no agent, and the field had nobody to send to.
+const python = "/opt/python/Python", launched = { name: "Python", argv: [python, "/home/me/claude-launch.py", "--resume", "fixture"] };
+const silent = (foreground, status = null) => ({
+  agents: () => [],
+  panes: () => [{ pane: "p1", terminal: "t1", tab: "t1", status }],
+  terminals: () => [{ address: "t1", state: "live", status, foreground }]
+});
+
+test("a chat that never reported a state takes a drop, picked files, a paste, a draft and a send", async () => {
+  const localStorage = store(), f = fixture("", { localStorage, ...silent(launched), pickFiles: async () => ["/picked.zip"] });
+  const { request } = f.app, asked = [];
+  f.app.request = async (action, target, payload) => {
+    if (action !== "attach" && action !== "paste") return request(action, target, payload);
+    asked.push([action, target]);
+    return { attachments: (payload?.attachments ?? ["/pasted.png"]).map(path => ({ path, name: path.slice(1), kind: "file" })) };
+  };
+  assert.equal(f.app.target, "t1");
+  f.app.import("attach", ["/dropped.zip"]);
+  f.app.pickAttachments();
+  f.app.import("paste");
+  await wait(); await wait();
+  assert.deepEqual(asked.map(call => call.join(" ")).sort(), ["attach t1", "attach t1", "paste t1"]);
+  f.type("look at these");
+  f.app.poll();
+  assert.equal(JSON.parse(localStorage.data.drafts).t1.text, "look at these");
+  f.app.submit();
+  await wait();
+  assert.equal(f.sends.length, 1);
+  assert.equal(f.sends[0].target, "t1");
+  assert.deepEqual(Array.from(f.sends[0].attachments, item => item.path).sort(), ["/dropped.zip", "/pasted.png", "/picked.zip"]);
+});
+
+test("a first state report later keeps the text already typed", () => {
+  let reported = false;
+  const f = fixture("", { ...silent(launched), agents: () => reported ? [{ space: "t1", tab: "t1", address: "t1" }] : [] });
+  f.type("half a sentence");
+  reported = true;
+  f.app.poll();
+  assert.equal(f.value(), "half a sentence");
+  assert.equal(f.app.target, "t1");
+});
+
+test("only a program that is Claude or Codex counts as a chat without a report", () => {
+  for (const [name, argv, agent] of [
+    ["Python", launched.argv, true],
+    ["claude", ["claude", "--resume", "fixture"], true],
+    ["codex", ["codex"], true],
+    ["node", ["node", "/lib/codex/bin/codex.js", "resume"], true],
+    ["2.1.335", ["/home/me/.local/share/claude/versions/2.1.335", "--resume", "fixture"], true],
+    ["Python", [python, "/home/me/report.py", "claude"], false],
+    ["Python", [python, "-m", "claude"], false],
+    ["vim", ["vim", "claude.md"], false],
+    ["tail", ["tail", "claude.log"], false],
+    ["zsh", ["zsh", "/home/me/claude-launch.sh"], false],
+    ["zsh", ["-zsh"], false]
+  ]) {
+    assert.equal(silentAgent({ name, argv }), agent, argv.join(" "));
+    assert.equal(fixture("", silent({ name, argv })).app.target, agent ? "t1" : null, argv.join(" "));
+  }
+  assert.equal(silentAgent(null), false);
+  // A program that has reported is Herdr's to list; another tab's chat is nobody's recipient here.
+  assert.equal(fixture("", silent(launched, "idle")).app.target, null);
+  assert.equal(fixture("", { ...silent(launched), panes: () => [{ pane: "p1", terminal: "t1", tab: "t9", status: null }] }).app.target, null);
 });
 
 test("unsent text, attachments and other terminals' drafts are there again after a reload", async () => {
