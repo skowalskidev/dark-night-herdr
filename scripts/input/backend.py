@@ -383,6 +383,19 @@ def appearance(home):
 AGENTS = {"claude": "claude-code", "codex": "codex"}
 
 
+def silent_agent(foreground):
+    """The agent this process is by its program alone: started directly, as a native version install, or by a launcher script
+    (`python claude-launch.py`), the way Herdr resumes a chat after a restart. Same rule as silentAgent in mods/input-target.js."""
+    name, argv = foreground.get("name") or "", foreground.get("argv") or []
+    executable = Path(argv[0]) if argv else Path(name)
+    words = [name, executable.name]
+    if executable.parent.name == "versions":
+        words.append(executable.parent.parent.name)
+    if len(argv) > 1 and re.fullmatch(r"(?:python|node|bun|deno)[\d.]*", name.lower()):
+        words.append(re.split(r"[-_.]", Path(argv[1]).name)[0])
+    return next((AGENTS[word.lower()] for word in words if word.lower() in AGENTS), None)
+
+
 def check_target(hc, target, terminal=None):
     terminal = terminal or command_json([hc, "get", "--json", target], "Cannot inspect the selected terminal.")
     foreground = terminal.get("foreground") or {}
@@ -392,8 +405,8 @@ def check_target(hc, target, terminal=None):
     # A shell can inherit the previous agent's status. Require the current foreground process too.
     shells = {"sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "pwsh", "powershell", "cmd"}
     name = Path(foreground.get("name", "")).stem.lower().lstrip("-")
-    if not status and name in AGENTS:  # hc delivers to it, and refuses a question by itself
-        status = dict(app=AGENTS[name], state="idle")
+    if not status and name not in shells and (app := silent_agent(foreground)):  # hc delivers to it, and refuses a question by itself
+        status = dict(app=app, state="idle")
         terminal = {**terminal, "status": status}
     if (terminal.get("address") not in {target, target.split("/")[-1]} or terminal.get("state") != "live"
             or not status.get("app") or not name or name in shells

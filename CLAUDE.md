@@ -67,6 +67,8 @@ computer. Keep its order: clean current main, nobody at the keyboard, backup, in
 
 - Unsent text outlives a reload of the mod: `keep` stores one draft per terminal on every poll, `returnUnconfirmed` brings back a send that a reload cut off as text and never sends it again (`mods/dark-night-input/main.js` and its tests).
 
+- A chat is a recipient by the program it runs when it has reported no state: after a restart of the computer a resumed chat can stay without one.
+  The rule stands twice and must stay the same, with the same cases in both tests: `silentAgent` in `mods/input-target.js`, `silent_agent` in `scripts/input/backend.py`.
 - The footer fits its draft (1 to 4 rows, 40 to 190px) until the person drags it taller. A dragged height is kept per terminal (`footerHeight`): the field fills it, a longer draft grows it up to 60% of the window (layout `max` 900), and a drag back to the auto size returns to auto (`footerResized`, `fitFooter` in `mods/dark-night-input/main.js` and their tests).
 - A send never changes the footer's height: pending status sits on the Send now button, not in a row. A size the footer asked for (`requested`) is an echo, never a drag, however late Herdr reports it (`footerResized` and its tests).
 - Attaching from the paperclip or Cmd+Shift+A goes through Herdr's `pickFiles`, then the same `import("attach", paths)` a Finder drop calls. Never a second attach path or a hand-made file browser (`pickAttachments` in `mods/dark-night-input/main.js` and its tests).
