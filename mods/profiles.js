@@ -8,6 +8,8 @@
 //   3. else none: the unlabelled group.
 // A missing or broken label, command or setting means no sections: the sidebar stays exactly as without this.
 
+import { leadOf } from "./roles.js";
+
 // A settings.json key's command template, or null when absent, empty or not a string.
 function settingsKey(settingsText, key) {
   try {
@@ -80,7 +82,7 @@ export function pickProfile(fromLabel, fromFolder) {
 }
 
 // Each space's profile from its terminals' labels: space id → profile. A terminal belongs to the space of
-// its pane's tab, and a background terminal (no pane) to its parent's space. Pane terminals decide before
+// its pane's tab, and a background terminal (no pane) to its lead's space (mods/roles.js leadOf). Pane terminals decide before
 // background ones; the first label found wins.
 export function spaceLabelProfiles({ spaces = [], panes = [], terminals = [] }) {
   const tabSpace = new Map();
@@ -89,9 +91,8 @@ export function spaceLabelProfiles({ spaces = [], panes = [], terminals = [] }) 
   for (const p of panes ?? []) if (p?.terminal && tabSpace.has(p.tab)) termSpace.set(p.terminal, tabSpace.get(p.tab));
   const byAddress = new Map((terminals ?? []).filter((k) => k?.address).map((k) => [k.address, k]));
   const spaceOf = (k) => {
-    for (let n = 0; k && n < 16; n++, k = byAddress.get(k.parent)) {
+    for (let n = 0; k && n < 16; n++, k = byAddress.get(leadOf(k, byAddress))) {
       if (termSpace.has(k.address)) return termSpace.get(k.address);
-      if (!k.parent) return null;
     }
     return null;
   };

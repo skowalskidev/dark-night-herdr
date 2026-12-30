@@ -8,7 +8,7 @@
 -import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
 +import { v_flex, h_flex, InputState } from "gpui-base";
 +import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, watchFolder, readTextFile, home, appHome, exec, hc, checking, notify, machines } from "herdr";
-+import { roleFor, followRoles, agentRoleIndex, agentRoles } from "./roles.js";
++import { roleFor, followRoles, agentRoleIndex, agentRoles, leadOf, withUnreported } from "./roles.js";
 +import { readCommands, commandArgs, parseProfile, groupByProfile, orderSections, labelProfile, pickProfile } from "./profiles.js";
 +import { idleFrom, tabsToSettle } from "./settle.js";
 +import { profileHeader, profileDivider, openProfileMenu, saveProfileLabel } from "./profile-ui.js";
@@ -94,7 +94,7 @@
  const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
  const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working" };
  
-@@ -81,9 +135,58 @@
+@@ -81,9 +135,60 @@
    return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
  }
  
@@ -119,6 +119,8 @@
 +// terminal's role= label, else a space or tab named exactly as the role (mods/roles.js), before rolesOf keeps one
 +// per profile. Enough to choose which folders to ask profile_command about. labels: address → labels.
 +const labelsNow = () => new Map(terminals().map((k) => [k.address, k.labels]));
++// Herdr's agents and the role agents that never reported a state (mods/roles.js).
++const agentsNow = () => withUnreported(agents(), { panes: panes(), spaces: spaces(), terminals: terminals() });
 +function agentRole(a, labels = labelsNow()) {
 +  return agentRoleIndex(roles, { labels: labels.get(a.address), space: a.space_name, tab: a.tab_name });
 +}
@@ -154,7 +156,7 @@
      this.folded = new Set();
      // Each agent's last state and when it changed (ms), kept across restarts.
      try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}"); } catch { this.changed = {}; }
-@@ -93,8 +196,408 @@
+@@ -93,8 +198,408 @@
      if (!this.pendingPins.length) localStorage.removeItem("pins");
      this.migratingPins = new Set();
      cx.timer.every(30000, (cx) => cx.notify());
@@ -186,8 +188,8 @@
 +    this.scan(cx);
 +    // Quiet agent tabs: settled with Herdr's tab.settle, checked every 10 minutes (mods/settle.js).
 +    if (!checking()) { cx.timer.every(600000, () => this.settleQuiet()); this.settleQuiet(); }
-+  }
-+
+   }
+ 
 +  // Puts away each agent tab quiet for 3 days (settings.json quiet_tab_days; 0 is off), once per quiet spell (a tab brought back waits for news), with
 +  // Herdr's own tab.settle: nothing is closed or ended, and Herdr brings it back when an agent needs you.
 +  async settleQuiet() {
@@ -215,7 +217,7 @@
 +        this.load = parseLoad(sys.stdout);
 +        this.uid ??= (await exec("id", ["-u"])).stdout.trim();
 +        const found = [];
-+        for (const a of agents()) {
++        for (const a of agentsNow()) {
 +          if (machineOf(a)) continue;
 +          const got = await hc(["get", a.address, "--json"]);
 +          let info = null;
@@ -307,7 +309,7 @@
 +    let dirty = false;
 +    for (const [k, at] of Object.entries(this.alerted)) if (now - at > HISTORY_KEEP_MS) { delete this.alerted[k]; dirty = true; }
 +    for (const { key, address, item } of due) {
-+      const agent = agents().find((a) => a.address === address);
++      const agent = agentsNow().find((a) => a.address === address);
 +      notify({
 +        title: `Stale for over an hour: ${item.title}`,
 +        body: `${agent?.space_name || address}: no heartbeat and no new output for ${duration(now - item.changed)}.`,
@@ -340,7 +342,7 @@
 +  // folder's answer from profile_command.
 +  rolesOf(labels = labelsNow()) {
 +    const cwd = new Map(panes().map((p) => [p.pane, p.cwd]));
-+    return agentRoles(roles, agents().map((a) => ({
++    return agentRoles(roles, agentsNow().map((a) => ({
 +      address: a.address, labels: labels.get(a.address), space: a.space_name, tab: a.tab_name,
 +      profile: pickProfile(labelProfile(labels.get(a.address)), machineOf(a) ? null : this.teamProfiles.get(cwd.get(a.pane)))?.name ?? null,
 +    })));
@@ -359,7 +361,7 @@
 +    if (!command) return;
 +    const where = new Map(panes().map((p) => [p.pane, p.cwd]));
 +    const labels = labelsNow();
-+    const folders = new Set(agents().filter((a) => !machineOf(a) && agentRole(a, labels) >= 0).map((a) => where.get(a.pane)).filter(Boolean));
++    const folders = new Set(agentsNow().filter((a) => !machineOf(a) && agentRole(a, labels) >= 0).map((a) => where.get(a.pane)).filter(Boolean));
 +    for (const folder of folders) {
 +      if (!again && this.teamProfiles.has(folder)) continue;
 +      let profile = null;
@@ -377,7 +379,7 @@
 +    if (!this.profileBusy && this.profileCommand !== null) {
 +      const where = new Map(panes().map((p) => [p.pane, p.cwd]));
 +      const labels = labelsNow();
-+      const unasked = this.profileCommand === undefined || agents().some((a) => {
++      const unasked = this.profileCommand === undefined || agentsNow().some((a) => {
 +        const cwd = !machineOf(a) && agentRole(a, labels) >= 0 ? where.get(a.pane) : null;
 +        return cwd && !this.teamProfiles.has(cwd);
 +      });
@@ -422,7 +424,7 @@
 +    const out = [];
 +    const labels = labelsNow();
 +    const roleAt = this.rolesOf(labels);
-+    for (const a of agents()) {
++    for (const a of agentsNow()) {
 +      if (machineOf(a) || (roleAt.get(a.address) ?? -1) >= 0) continue;
 +      const p = where.get(a.pane);
 +      out.push({ address: a.address, cwd: p?.cwd, branch: p?.branch, name: a.tab_name });
@@ -458,8 +460,8 @@
 +    });
 +    this.stopping.set(key, { target, at: Date.now(), task });
 +    cx.notify();
-   }
- 
++  }
++
 +  undoStop(key, cx) {
 +    this.stopping.get(key)?.task.cancel();
 +    this.stopping.delete(key);
@@ -563,7 +565,7 @@
    // Stamps agents whose state changed. Done and idle count as one: looking at a
    // finished agent turns done into idle, and looking isn't the agent doing anything.
    track(list, now) {
-@@ -163,33 +666,88 @@
+@@ -163,33 +668,88 @@
          })
          .child(svg(`mods/workspace-chrome/${s.icon}.svg`).size(14).flex_none().text_color(t.muted))
          .child(div().flex_1().child(s.label))
@@ -660,7 +662,7 @@
        .pr(8)
        .rounded(8)
        .h(26)
-@@ -197,67 +755,97 @@
+@@ -197,67 +757,100 @@
        .gap(0)
        .items_center()
        .text_size(12.5)
@@ -702,27 +704,32 @@
 +    if (props()?.history) return this.historyView(t);
      const collapsed = narrow();
      const sort = sortOf();
-     let list = agents();
+-    let list = agents();
++    let list = agentsNow();
      this.listed = new Map(list.map((a) => [a.address, a.status]));
 -    const all = terminals();
 -    this.migratePins(all);
+-    const shown = focused()?.agent;
 +    const listedNow = terminals();
 +    const layouts = machines();
 +    const all = withLastKnown(listedNow, this.remote, layouts);
 +    const labelsOf = new Map(all.map((k) => [k.address, k.labels]));
 +    this.migratePins(listedNow);
-     const shown = focused()?.agent;
++    // Herdr's focused().agent stays on the last agent it lists while a chat without a report has the keyboard.
++    const focus = focused();
++    const shown = list.some((a) => a.address === focus?.terminal) ? focus.terminal : focus?.agent;
      const now = Date.now();
      this.track(list, now);
 +    const oldOf = (k) => { const m = machineOf(k); return m ? oldSince(this.remote, m, listedNow, layouts, now) : null; };
      // A kept sub-agent (one with a pane) is in agents() too: where a tree shows
      // it, it gets no row of its own, unless it's pinned.
 -    const nested = new Set(collapsed ? [] : list.flatMap((a) => this.tree(all, a.address).map((s) => s.t.address)));
-+    const byParent = new Map();
++    const byParent = new Map(), byAddress = new Map(all.map((k) => [k.address, k]));
 +    for (const terminal of all) {
-+      if (!terminal.parent || terminal.state !== "live") continue;
-+      if (!byParent.has(terminal.parent)) byParent.set(terminal.parent, []);
-+      byParent.get(terminal.parent).push(terminal);
++      const lead = leadOf(terminal, byAddress);
++      if (!lead || terminal.state !== "live") continue;
++      if (!byParent.has(lead)) byParent.set(lead, []);
++      byParent.get(lead).push(terminal);
 +    }
 +    const trees = new Map(list.map(a => [a.address, this.tree(byParent, a.address)]));
 +    // Workers on other machines that no agent's tree here shows get a section of their own.
@@ -781,7 +788,7 @@
        const top = sts.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
        const open = !this.folded.has(a.address);
        return div()
-@@ -269,7 +857,7 @@
+@@ -269,7 +862,7 @@
          .items_center()
          .rounded(4)
          .text_size(11)
@@ -790,7 +797,7 @@
          .cursor_pointer()
          .hover((s) => s.bg(t.hover).text_color(t.foreground))
          .on_click((_e, cx) => {
-@@ -278,14 +866,27 @@
+@@ -278,14 +871,27 @@
            cx.notify();
          })
          .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none())
@@ -820,7 +827,7 @@
      const tabs = new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
      const labels = new Map(list.map(a => {
        const tab = tabs.get(a.tab);
-@@ -300,11 +901,16 @@
+@@ -300,11 +906,16 @@
        if (detail.get(a.address) == null && seen[`${a.space_name}\u0000`] > 1) detail.set(a.address, label(a));
      }
  
@@ -841,7 +848,7 @@
        if (collapsed) {
          return h_flex()
            .id(`ag-${a.address}`)
-@@ -315,14 +921,13 @@
+@@ -315,14 +926,13 @@
            .flex_none()
            .items_center()
            .gap(4)
@@ -859,7 +866,7 @@
        const isPinned = a.pinned;
        const pin = div()
          .id(`pin-${a.address}`)
-@@ -343,8 +948,22 @@
+@@ -343,8 +953,22 @@
          .child(svg(`mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`).size(13));
        // Under a space header the space goes without saying; an automatic tab number says nothing.
        // Without a space header above (priority, pinned) the row names its space.
@@ -884,7 +891,7 @@
        return h_flex()
          .id(`ag-${a.address}`)
          .px(8)
-@@ -353,9 +972,8 @@
+@@ -353,9 +977,8 @@
          .rounded(8)
          .items_center()
          .gap(9)
@@ -895,7 +902,7 @@
          .on_hover((on, cx) => {
            if (on) this.hovered = a.address;
            else if (this.hovered === a.address) this.hovered = null;
-@@ -363,34 +981,41 @@
+@@ -363,34 +986,41 @@
          })
          .on_click(() => run("pane.focus", { pane: a.pane }))
          .when(Boolean(pic), el => el.child(div().id(`agent-fold-${a.address}`)
@@ -945,7 +952,7 @@
        const top = g.members.reduce((m, a) => ((RANK[a.status] ?? 0) > (RANK[m] ?? 0) ? a.status : m), null);
        return h_flex()
          .id(g.id)
-@@ -408,16 +1033,55 @@
+@@ -408,16 +1038,55 @@
            open ? this.folded.add(g.id) : this.folded.delete(g.id);
            cx.notify();
          })
@@ -1004,7 +1011,7 @@
  
      return v_flex()
        .size_full()
-@@ -436,14 +1100,16 @@
+@@ -436,14 +1105,16 @@
              .flex_none()
              .items_center()
              .justify_between()

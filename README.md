@@ -159,7 +159,8 @@ the list exactly as before.
 
 Team does the same for its role agents, found by their `role=` label: each profile's Orchestrator, then its
 projects' Orchestrators (the row shows the project), then its Reviewer, with their workers under them. An
-unlabelled agent in a space or tab named exactly as a role (`agent-roles.json`) still counts.
+unlabelled agent in a space or tab named exactly as a role (`agent-roles.json`) still counts. An agent with a `role=` label shows
+even when its program never told Herdr a state, as can happen to a chat resumed after a restart of the computer.
 
 Right-click a header and choose **Rename…** (Enter saves, Esc cancels). It runs `profile_edit_command` with the
 profile's name and the new label as `$1` and `$2`, never pasted into the command text, then the profile command
@@ -192,6 +193,10 @@ sidebar reads process names only, never their arguments.
 A worker on another machine (`hc run --on <machine>`) shows its state, its machine and the same background rows
 as a local agent, right under it. One whose lead isn't in the list gets a row in an **Other machines** section at
 the end.
+
+Herdr fixes a worker's parent when it starts. When its lead ended and another one took over, label the worker with
+the new lead's address, `hc label build/t3 lead=t7`: it then stands under that lead for as long as it lives. A bare
+address is a terminal on the computer whose window you look at.
 
 - Each machine is asked at most once per refresh (every 10 s, only while the window shows), in the background: the
   local rows never wait for it. It reads process names, file times, session records and wait beacons, never arguments.

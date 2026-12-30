@@ -38,6 +38,35 @@ function labelOf(labels, key) {
   return typeof v === "string" && v.trim() ? v.trim() : null;
 }
 
+// Who a worker stands under: the lead that took it over (its `lead=` label, an address as this window lists it),
+// while that one lives, else the terminal that started it. Herdr sets a parent once, at the start, so without the
+// label a worker whose lead was started again would stay under the ended one. byAddress: address → terminal.
+export function leadOf(terminal, byAddress) {
+  const lead = labelOf(terminal.labels, "lead");
+  return lead && lead !== terminal.address && byAddress.get(lead)?.state === "live" ? lead : terminal.parent ?? null;
+}
+
+// Herdr lists an agent once its program has reported a state. A role agent whose program never did (a chat resumed
+// after a restart of the computer can run on without) is listed too, with no state, in its pane's place. One that
+// has reported and is silent now has ended: Herdr is right to leave it out.
+export function withUnreported(agents, { panes, spaces, terminals }) {
+  const known = new Set(agents.map((a) => a.address)), running = new Map(terminals.map((k) => [k.address, k]));
+  const silent = panes.filter((p) => {
+    const k = running.get(p.terminal);
+    return k?.state === "live" && !known.has(p.terminal) && !p.status && !k.reported && labelOf(k.labels, "role");
+  });
+  if (!silent.length) return agents;
+  const place = new Map(panes.map((p, i) => [p.pane, i]));
+  const tabs = new Map(spaces.flatMap((space) => space.tabs.map((tab) => [tab.id, { space, tab }])));
+  const added = silent.filter((p) => tabs.has(p.tab)).map((p) => {
+    const { space, tab } = tabs.get(p.tab);
+    return { address: p.terminal, pane: p.pane, space: space.id, space_name: space.name, tab: tab.id, tab_index: tab.index, tab_name: tab.name,
+      status: null, since: null, app: null, program: p.program, title: p.title, pane_name: p.name, seq: 0, pinned: false, focused: p.focused };
+  });
+  const at = (a) => place.get(a.pane) ?? Infinity;
+  return [...agents, ...added].sort((x, y) => at(x) - at(y) || 0);
+}
+
 // An agent's role: its terminal's `role=` label (the role's id or its name, any case), else, unlabelled, a
 // space or tab named exactly as the role's space (the owner's existing role spaces). -1: a worker.
 // agent: { labels, space: its space's name, tab: its tab's name }.

@@ -2,6 +2,7 @@
 // what to show while a machine can't be reached. Pure functions; the Agents mod makes the call and draws.
 // Same privacy as background.js: executable names only, never arguments, and only the files' times.
 
+import { leadOf } from "./roles.js";
 import { machineOf } from "./sidebar.js";
 import { backgroundItems, busyProcesses, claudeProcesses, parseHolders, parsePs, parseStat, parseWaits } from "./background.js";
 
@@ -163,6 +164,6 @@ export function withLastKnown(terminals, known, layouts) {
 // without a pane). Only the topmost of each tree. shown: a Set of addresses.
 export function unplacedWorkers(terminals, shown) {
   const left = terminals.filter((k) => isRemoteWorker(k) && !shown.has(k.address));
-  const own = new Set(left.map((k) => k.address));
-  return left.filter((k) => !own.has(k.parent));
+  const own = new Set(left.map((k) => k.address)), byAddress = new Map(terminals.map((k) => [k.address, k]));
+  return left.filter((k) => !own.has(leadOf(k, byAddress)));
 }

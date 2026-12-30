@@ -27,7 +27,7 @@ function element(kind, ...args) {
   } });
   return self;
 }
-const theme = () => new Proxy({ working: "#112233" }, { get: (o, k) => o[k] ?? "#808080" });
+const theme = () => new Proxy({ working: "#112233", accent: "#ffffff" }, { get: (o, k) => o[k] ?? "#808080" });
 const call = (node, name) => node.calls.find((c) => c[0] === name)?.slice(1);
 const walk = (node, seen = []) => { if (node && typeof node === "object") { seen.push(node); node.children.forEach((c) => walk(c, seen)); } return seen; };
 const text = (node) => walk(node).flatMap((n) => n.children.filter((c) => typeof c === "string")).join(" ");
@@ -57,8 +57,8 @@ function fixture({ far = () => ({ code: 0, stdout: answer("t3") }), roles: given
     InputState: { new: () => ({ on() {}, value: () => "", focus() {}, blur() {} }) },
     profileHeader: () => element("profile"), profileDivider: () => element("rule"), openProfileMenu() {}, saveProfileLabel() {},
     localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) },
-    agents: () => [{ ...lead }], terminals: () => live.terminals, machines: () => live.machines, panes: () => [], spaces: () => [],
-    focused: () => null, run() {}, theme, shared: () => undefined, setShared() {}, setAgentOrder() {}, openOverlay() {}, closeOverlay() {},
+    agents: () => live.agents ?? [{ ...lead }], terminals: () => live.terminals, machines: () => live.machines, panes: () => live.panes ?? [], spaces: () => live.spaces ?? [],
+    focused: () => live.focused ?? null, run() {}, theme, shared: () => undefined, setShared() {}, setAgentOrder() {}, openOverlay() {}, closeOverlay() {},
     props: () => null, window: () => ({ visible: true }), layout: () => ({ id: "sidebar", size: { px: width } }),
     watchFolder() {}, readTextFile: async () => null, home: () => "/h", appHome: () => "/h/app", checking: () => false, notify() {},
     hc: () => said(JSON.stringify({ pid: 10, records: { b1l: { state: "working", title: "Local tests" } } })),
@@ -111,6 +111,63 @@ test("a remote worker under no listed agent gets a row in its own section; a loc
   assert.match(text(rows.get("elsewhere")), /Other machines/);
   assert.deepEqual(call(rows.get("sub-box/t3"), "tooltip"), ["Finished on box"]);
   assert.equal(rows.has("sub-t7"), false);
+});
+
+// The lead that started a worker ended (a restart of the computer) and another took over.
+test("a worker whose lead ended stands under the live lead its label names, and without the label where it stood", async () => {
+  const f = fixture(), ended = "t99";
+  const under = async (labels, more = []) => {
+    f.live.terminals = [T1, term("t5", { name: "new-lead" }), ...more, term("box/t3", { parent: ended, labels })];
+    await f.scan();
+    return [...f.rows().keys()].filter((id) => !id.startsWith("bg-t1"));
+  };
+  assert.deepEqual(await under({ lead: "t5" }), ["ag-t1", "sub-t5", "sub-box/t3", "bg-box/t3-b1x"]);
+  assert.deepEqual(await under({}), ["ag-t1", "sub-t5", "elsewhere", "sub-box/t3", "bg-box/t3-b1x"]);
+  assert.deepEqual(await under({ lead: "t6" }, [term("t6", { state: "exited" })]), ["ag-t1", "sub-t5", "elsewhere", "sub-box/t3", "bg-box/t3-b1x"], "an ended lead takes nobody");
+});
+
+test("the lead label moves a worker away from a lead that still lives, and never under itself", async () => {
+  const f = fixture();
+  f.live.terminals = [T1, term("t5"), term("t6", { parent: "t5", labels: { lead: "t1" } }), term("t7", { labels: { lead: "t7" } })];
+  await f.scan();
+  const rows = f.rows();
+  assert.deepEqual([...rows.keys()].filter((id) => id.startsWith("sub-")), ["sub-t5", "sub-t6", "sub-t7"]);
+  f.live.terminals[2].labels = {};
+  assert.deepEqual([...f.rows().keys()].filter((id) => id.startsWith("sub-")), ["sub-t5", "sub-t6", "sub-t7"]);
+  f.live.terminals[2].labels = { lead: "t7" };
+  assert.deepEqual([...f.rows().keys()].filter((id) => id.startsWith("sub-")), ["sub-t5", "sub-t7", "sub-t6"]);
+});
+
+// A chat Herdr resumed after a restart of the computer can run on without ever reporting a state: Herdr lists no
+// agent for it, and it was gone from Team with every worker under it.
+function afterRestart(over = {}) {
+  const f = fixture({ roles: [{ role: "orchestrator", space: "Orchestrator" }] });
+  const boss = term("t8", { parent: null, status: null, reported: false, labels: { role: "orchestrator" }, ...over });
+  Object.assign(f.live, {
+    terminals: [T1, boss, term("t9", { parent: "t8", name: "pr-lead", labels: { role: "sub-orchestrator" }, status: null })],
+    panes: [{ pane: "p8", terminal: "t8", tab: "b8", status: null, title: "Boss", name: null, program: claude, focused: true },
+      { pane: "p1", terminal: "t1", tab: "b1", status: "working", title: "Lead", name: null, program: claude, focused: false }],
+    spaces: [{ id: "s8", name: "Home", tabs: [{ id: "b8", index: 1, name: "Orchestrator" }] }, { id: "s1", name: "Lead", tabs: [{ id: "b1", index: 1, name: "1" }] }],
+    focused: { space: "s8", tab: "b8", pane: "p8", terminal: "t8", agent: "t1" },
+  });
+  return f;
+}
+test("a role agent that never reported a state stands in Team with its workers, and is the selected row", async () => {
+  const f = afterRestart();
+  await f.scan();
+  const rows = f.rows();
+  assert.deepEqual([...rows.keys()].filter((id) => !id.startsWith("bg-")), ["ag-t8", "sub-t9", "ag-t1"]);
+  assert.match(text(rows.get("ag-t8")), /Orchestrator/);
+  assert.equal(spins(rows.get("ag-t8")), false, "no state is claimed");
+  const fill = (id) => call(rows.get(id), "bg")[0];
+  assert.notEqual(fill("ag-t8"), fill("ag-t1"), "the chat on screen is marked, not the last agent Herdr lists");
+});
+test("control: a chat that reported and ended, one without a role and an ended terminal get no row", async () => {
+  for (const over of [{ reported: true }, { labels: {} }, { state: "exited" }]) {
+    const f = afterRestart(over);
+    await f.scan();
+    assert.equal(f.rows().has("ag-t8"), false, JSON.stringify(over));
+  }
 });
 
 test("a machine that never answers: asked once, and the local rows don't wait for it", async () => {

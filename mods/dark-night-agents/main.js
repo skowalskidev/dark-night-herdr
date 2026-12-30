@@ -3,7 +3,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, watchFolder, readTextFile, home, appHome, exec, hc, checking, notify, machines } from "herdr";
-import { roleFor, followRoles, agentRoleIndex, agentRoles } from "./roles.js";
+import { roleFor, followRoles, agentRoleIndex, agentRoles, leadOf, withUnreported } from "./roles.js";
 import { readCommands, commandArgs, parseProfile, groupByProfile, orderSections, labelProfile, pickProfile } from "./profiles.js";
 import { idleFrom, tabsToSettle } from "./settle.js";
 import { profileHeader, profileDivider, openProfileMenu, saveProfileLabel } from "./profile-ui.js";
@@ -156,6 +156,8 @@ function loadBadge(t, { load, cpus }) {
 // terminal's role= label, else a space or tab named exactly as the role (mods/roles.js), before rolesOf keeps one
 // per profile. Enough to choose which folders to ask profile_command about. labels: address → labels.
 const labelsNow = () => new Map(terminals().map((k) => [k.address, k.labels]));
+// Herdr's agents and the role agents that never reported a state (mods/roles.js).
+const agentsNow = () => withUnreported(agents(), { panes: panes(), spaces: spaces(), terminals: terminals() });
 function agentRole(a, labels = labelsNow()) {
   return agentRoleIndex(roles, { labels: labels.get(a.address), space: a.space_name, tab: a.tab_name });
 }
@@ -253,7 +255,7 @@ export default class Agents extends View {
         this.load = parseLoad(sys.stdout);
         this.uid ??= (await exec("id", ["-u"])).stdout.trim();
         const found = [];
-        for (const a of agents()) {
+        for (const a of agentsNow()) {
           if (machineOf(a)) continue;
           const got = await hc(["get", a.address, "--json"]);
           let info = null;
@@ -345,7 +347,7 @@ export default class Agents extends View {
     let dirty = false;
     for (const [k, at] of Object.entries(this.alerted)) if (now - at > HISTORY_KEEP_MS) { delete this.alerted[k]; dirty = true; }
     for (const { key, address, item } of due) {
-      const agent = agents().find((a) => a.address === address);
+      const agent = agentsNow().find((a) => a.address === address);
       notify({
         title: `Stale for over an hour: ${item.title}`,
         body: `${agent?.space_name || address}: no heartbeat and no new output for ${duration(now - item.changed)}.`,
@@ -378,7 +380,7 @@ export default class Agents extends View {
   // folder's answer from profile_command.
   rolesOf(labels = labelsNow()) {
     const cwd = new Map(panes().map((p) => [p.pane, p.cwd]));
-    return agentRoles(roles, agents().map((a) => ({
+    return agentRoles(roles, agentsNow().map((a) => ({
       address: a.address, labels: labels.get(a.address), space: a.space_name, tab: a.tab_name,
       profile: pickProfile(labelProfile(labels.get(a.address)), machineOf(a) ? null : this.teamProfiles.get(cwd.get(a.pane)))?.name ?? null,
     })));
@@ -397,7 +399,7 @@ export default class Agents extends View {
     if (!command) return;
     const where = new Map(panes().map((p) => [p.pane, p.cwd]));
     const labels = labelsNow();
-    const folders = new Set(agents().filter((a) => !machineOf(a) && agentRole(a, labels) >= 0).map((a) => where.get(a.pane)).filter(Boolean));
+    const folders = new Set(agentsNow().filter((a) => !machineOf(a) && agentRole(a, labels) >= 0).map((a) => where.get(a.pane)).filter(Boolean));
     for (const folder of folders) {
       if (!again && this.teamProfiles.has(folder)) continue;
       let profile = null;
@@ -415,7 +417,7 @@ export default class Agents extends View {
     if (!this.profileBusy && this.profileCommand !== null) {
       const where = new Map(panes().map((p) => [p.pane, p.cwd]));
       const labels = labelsNow();
-      const unasked = this.profileCommand === undefined || agents().some((a) => {
+      const unasked = this.profileCommand === undefined || agentsNow().some((a) => {
         const cwd = !machineOf(a) && agentRole(a, labels) >= 0 ? where.get(a.pane) : null;
         return cwd && !this.teamProfiles.has(cwd);
       });
@@ -460,7 +462,7 @@ export default class Agents extends View {
     const out = [];
     const labels = labelsNow();
     const roleAt = this.rolesOf(labels);
-    for (const a of agents()) {
+    for (const a of agentsNow()) {
       if (machineOf(a) || (roleAt.get(a.address) ?? -1) >= 0) continue;
       const p = where.get(a.pane);
       out.push({ address: a.address, cwd: p?.cwd, branch: p?.branch, name: a.tab_name });
@@ -784,24 +786,27 @@ export default class Agents extends View {
     if (props()?.history) return this.historyView(t);
     const collapsed = narrow();
     const sort = sortOf();
-    let list = agents();
+    let list = agentsNow();
     this.listed = new Map(list.map((a) => [a.address, a.status]));
     const listedNow = terminals();
     const layouts = machines();
     const all = withLastKnown(listedNow, this.remote, layouts);
     const labelsOf = new Map(all.map((k) => [k.address, k.labels]));
     this.migratePins(listedNow);
-    const shown = focused()?.agent;
+    // Herdr's focused().agent stays on the last agent it lists while a chat without a report has the keyboard.
+    const focus = focused();
+    const shown = list.some((a) => a.address === focus?.terminal) ? focus.terminal : focus?.agent;
     const now = Date.now();
     this.track(list, now);
     const oldOf = (k) => { const m = machineOf(k); return m ? oldSince(this.remote, m, listedNow, layouts, now) : null; };
     // A kept sub-agent (one with a pane) is in agents() too: where a tree shows
     // it, it gets no row of its own, unless it's pinned.
-    const byParent = new Map();
+    const byParent = new Map(), byAddress = new Map(all.map((k) => [k.address, k]));
     for (const terminal of all) {
-      if (!terminal.parent || terminal.state !== "live") continue;
-      if (!byParent.has(terminal.parent)) byParent.set(terminal.parent, []);
-      byParent.get(terminal.parent).push(terminal);
+      const lead = leadOf(terminal, byAddress);
+      if (!lead || terminal.state !== "live") continue;
+      if (!byParent.has(lead)) byParent.set(lead, []);
+      byParent.get(lead).push(terminal);
     }
     const trees = new Map(list.map(a => [a.address, this.tree(byParent, a.address)]));
     // Workers on other machines that no agent's tree here shows get a section of their own.
