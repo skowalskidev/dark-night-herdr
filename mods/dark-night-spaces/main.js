@@ -11,7 +11,7 @@ import { spaces, machines, panes, terminals, agents, run, openOverlay, exec, hc,
 import { roleFor, followRoles } from "./roles.js";
 import { readCommands, commandArgs, parseProfile, groupByProfile, pickProfile, spaceLabelProfiles } from "./profiles.js";
 import { profileHeader, profileDivider, openProfileMenu, profileMenu, saveProfileLabel } from "./profile-ui.js";
-import { machineOf, needsAttention, statusColor, attentionGlyph, styleRow } from "./sidebar.js";
+import { machineOf, needsAttention, statusColor, attentionGlyph, styleRow, looksDue } from "./sidebar.js";
 
 // Agent roles (Orchestrator, Reviewer) come from the config's one source; each gets the remote cloud's
 // treatment: its theme colour (themes/*.json colors.<role>) on the name plus its icon.
@@ -53,6 +53,9 @@ const repoName = (common) => {
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
+// Two looks at one place are at least this far apart. Every commit, fetch and status of any agent, in any worktree of
+// the repo, writes to its git folder: with ten agents that was a look, four git runs, every other second.
+const LOOK_GAP = 10000;
 // Places looked at together (two git runs each). All at once, a few hundred spaces
 // run out of the app's open files (256 when started from the Dock on macOS) or
 // past a machine core's 16 running execs, and those spaces wait for FALLBACK.
@@ -94,6 +97,7 @@ export default class Spaces extends View {
     this.checked = {}; // where() -> when it was last looked at
     this.unsure = new Set(); // where()s git couldn't answer for (a machine away)
     this.pending = new Set(); // where()s to look at next
+    this.changed = new Set(); // where()s whose repo changed since their last look
     this.busy = {}; // pane -> an agent working or a program in front of its shell
     this.ready = {}; // machine -> its layout was readable at the last look
     this.at = {}; // space -> its where() at the last look
@@ -172,7 +176,7 @@ export default class Spaces extends View {
     for (const p of ps) {
       if (!p.terminal || !spaceOf[p.tab]) continue;
       busy[p.pane] = p.status === "working" || !(p.program?.shell || p.program?.agent);
-      if (this.busy[p.pane] && !busy[p.pane]) this.sameRepo(at[spaceOf[p.tab].id], keys).forEach((k) => due.add(k));
+      if (this.busy[p.pane] && !busy[p.pane]) this.sameRepo(at[spaceOf[p.tab].id], keys).forEach((k) => this.changed.add(k));
     }
     this.busy = busy;
     for (const m of machines()) {
@@ -185,6 +189,10 @@ export default class Spaces extends View {
         const asks = this.git[k] || this.unsure.has(k);
         if (asks && !this.folded.has(JSON.parse(k)[0]) && now - (this.checked[k] ?? 0) > FALLBACK) due.add(k);
       }
+    }
+    for (const k of looksDue(this.changed, this.checked, keys, now, LOOK_GAP)) {
+      due.add(k);
+      this.checked[k] = now;
     }
     return due;
   }
@@ -395,7 +403,7 @@ export default class Spaces extends View {
           const mine = JSON.stringify([null, repo]);
           const keys = Object.keys(this.git).filter((k) => this.git[k]?.repo === mine);
           if (!keys.length) break;
-          this.refreshGit(keys, cx);
+          for (const k of keys) this.changed.add(k); // looked at by the next checkNew
           current = watchFolder(repo);
           this.watching.set(repo, current);
         }

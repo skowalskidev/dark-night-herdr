@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { rowSelection, styleRow, contrastRatio, selectedAgent } from "./sidebar.js";
+import { rowSelection, styleRow, contrastRatio, selectedAgent, looksDue } from "./sidebar.js";
 
 const themes = {
   dark: {chrome:"#040405",surface:"#000000",foreground:"#c4c6cc",accent:"#9bb7d9",hover:"#202126"},
@@ -48,4 +48,17 @@ test("shown agent remains selected while a companion owns keyboard focus",()=>{
   assert.equal(selectedAgent({address:"t1",focused:false},"t1"),true);
   assert.equal(selectedAgent({address:"t2",focused:true},"t1"),false);
   assert.equal(selectedAgent({address:"t1",focused:true},null),true);
+});
+
+test("a repo that changes all the time is looked at once in 10 s, and its last change is shown",()=>{
+  const keys=new Set(["a","b"]), changed=new Set(), checked={}, looks=[];
+  for (let now=100000;now<160000;now+=250) {   // checkNew runs every 250 ms
+    if (now<130500) changed.add("a");           // a burst of 30 s
+    for (const key of looksDue(changed,checked,keys,now,10000)) { checked[key]=now; looks.push(now); }
+  }
+  assert.deepEqual(looks,[100000,110000,120000,130000,140000],"the first at once, the last after the burst");
+  assert.equal(changed.size,0);
+  changed.add("a").add("b").add("gone");
+  assert.deepEqual(looksDue(changed,{a:155000,b:1},keys,160000,10000),["b"],"each place has its own time");
+  assert.deepEqual([...changed],["a"],"a place that left the list is forgotten");
 });

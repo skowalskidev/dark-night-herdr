@@ -57,6 +57,7 @@ DO update this file in the same change whenever Simon asks for a change to how H
 - A row that involves another machine keeps its name (`fitRow` in `mods/dark-night-agents/main.js` and its tests in
   `mods/remote-rows.test.mjs`): CPU gives way first, then the split counts, then the age. Local-only rows never refit.
 - PR links ask `gh` at most once per branch per 5 min, a few per scan, one call at a time (`prLookupsDue`). Never poll per render.
+- The Spaces list looks at a place's git at most once in 10 s when its repo changes, and always once more after the last change (`looksDue` in `mods/sidebar.js` and its test). A new space or a `cd` is looked at right away.
 
 ## The running look follows main
 
