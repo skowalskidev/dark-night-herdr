@@ -84,3 +84,15 @@ export function styleRow(element, t, selected) {
 export function selectedAgent(record, shown) {
   return shown ? record.address === shown : Boolean(record.focused);
 }
+
+// Of the places whose repo changed, the ones to look at now: at most one look at a place in `gap` ms. The rest stay in
+// `changed`, so the last change of a burst is shown too. `keys`: the places still in the list; a gone one is dropped.
+export function looksDue(changed, checked, keys, now, gap) {
+  const due = [];
+  for (const key of changed) {
+    if (keys.has(key) && now - (checked[key] ?? 0) < gap) continue;
+    changed.delete(key);
+    if (keys.has(key)) due.push(key);
+  }
+  return due;
+}
